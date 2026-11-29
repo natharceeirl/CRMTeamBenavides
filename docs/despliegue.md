@@ -340,5 +340,5 @@ En Docker, `docker-compose.yml` arma estas variables a partir del `.env`. Sin Do
 
 ## Pendiente
 
-- **Servidor nuevo** en la cuenta de AWS de Team Benavides, con el registro A `sistema` y los secretos de GitHub apuntando a él (ver «Servidor»).
+- **Servidor nuevo** en la cuenta de AWS de Team Benavides, con el registro A `sistema` y los secretos de GitHub apuntando a él (ver «Servidor»). El día que entreguen la cuenta se sigue el [checklist de entrega](entrega-cuenta-aws.md) y se provisiona con [infra/lightsail-terraform/](../infra/lightsail-terraform/).
 - **Copia de la base y de las fotos fuera del servidor**, por ejemplo a Cloudflare R2.
