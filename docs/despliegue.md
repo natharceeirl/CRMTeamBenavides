@@ -204,11 +204,19 @@ pg_restore --no-owner --no-privileges --exit-on-error -d <base> crm-AAAAMMDD-HHM
 
 ### Fuera del servidor
 
-Una copia que vive solo en el servidor se pierde con él, y los snapshots de Lightsail se pierden con la cuenta de AWS: pasó al cerrar la cuenta provisional (ver «Los datos de la cuenta cerrada»). Falta llevar cada día `despliegue/respaldos/` y las fotos a otro lugar. El plan es Cloudflare R2 cuando haya cuenta, con una sincronización incremental para que las fotos no se suban enteras cada vez. Mientras tanto, se pueden copiar a mano con `scp`, como en la sección siguiente.
+Una copia que vive solo en el servidor se pierde con él, y los snapshots de Lightsail se pierden con la cuenta de AWS: pasó al cerrar la cuenta provisional (ver «Los datos de la cuenta cerrada»). El plan es Cloudflare R2 cuando haya cuenta, con una sincronización incremental para que las fotos no se suban enteras cada vez.
+
+Mientras tanto, la copia semanal se hace a mano con `despliegue/copia-externa.sh`, que deja en un disco externo la base (`pg_dump` verificado) y las fotos más las llaves de Data Protection (`datos-api.tgz`), en una carpeta con fecha:
+
+```
+sh despliegue/copia-externa.sh /ruta/al/disco-externo
+```
+
+Va **sin cifrar** (decisión del 29/11): el disco guarda la base y las fotos en claro, así que tiene que estar bajo control físico de Team Benavides. En Windows (Git Bash) se antepone `MSYS_NO_PATHCONV=1`. Para traer una copia desde otro servidor también sirve `scp`, como en la sección siguiente.
 
 ### Mudar a otro servidor
 
-Pasa la base y las fotos de un servidor a otro, por ejemplo desde la cuenta cerrada. Todavía no se ensayó: conviene probarlo antes con datos de prueba.
+Pasa la base y las fotos de un servidor a otro, por ejemplo desde la cuenta cerrada. Se ensayó de punta a punta el 29/11 en Docker Desktop (copia con `copia-externa.sh` → restauración en un proyecto Compose aparte, con volúmenes nuevos, que hace de servidor nuevo): los datos quedaron idénticos, la foto y las llaves de Data Protection viajaron intactas, y el servidor nuevo respondió web 200, API 401 y `/api/health` 200. Aun así conviene repetirlo con los datos reales al mudar de verdad.
 
 En el servidor viejo, desde `/opt/crm-team-benavides/despliegue`:
 
