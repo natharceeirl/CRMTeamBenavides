@@ -162,7 +162,7 @@ Requiere la cuenta de Apple Developer (US$99 al año) con el bundle identifier r
 ## 6. Antes de publicar en el App Store
 
 - **Ícono:** hoy la app tiene el ícono de Flutter. Falta el ícono cuadrado de Team Benavides (1024 × 1024, sin transparencia); está entre lo pedido al cliente.
-- **API de producción con HTTPS y dominio propio**, por ejemplo `https://app.teambenavides.com`, compilada con `--dart-define=API_URL=...`.
+- **API de producción con HTTPS y dominio propio**, por ejemplo `https://sistema.teambenavides.com`, compilada con `--dart-define=API_URL=...`.
 - **Ficha del App Store:** capturas de pantalla, descripción, política de privacidad (una página pública) y datos de contacto.
 - **Usuario de prueba para la revisión de Apple:** la app pide inicio de sesión, así que Apple necesita una cuenta de prueba que funcione.
 

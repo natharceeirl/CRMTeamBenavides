@@ -415,7 +415,11 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
+// /health lo usa el healthcheck interno de Docker (entra por HTTP dentro del contenedor).
+// /api/health es el mismo chequeo accesible desde fuera: Caddy solo reenvía /api/* a la API,
+// así que un monitor externo contra /health recibiría la web estática con 200 aunque la API esté caída.
 app.MapHealthChecks("/health");
+app.MapHealthChecks("/api/health");
 
 app.MapAuthEndpoints();
 app.MapClienteEndpoints();

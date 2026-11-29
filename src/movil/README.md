@@ -62,7 +62,7 @@ Para compilar y probar en iPhone (simulador, iPhone propio y TestFlight) ver
 ### Compilar la versión de release
 
 ```
-flutter build appbundle --release --dart-define=API_URL=https://app.teambenavides.com
+flutter build appbundle --release --dart-define=API_URL=https://sistema.teambenavides.com
 ```
 
 `build.gradle.kts` frena la compilación antes de empezar si falta la firma (abajo) o si `API_URL` no está o no empieza con `https://`. Una versión de release sin `API_URL` apuntaría en silencio a `10.0.2.2`, que en un teléfono no lleva a ningún lado. iOS se compila en un Mac, fuera de Gradle: ahí, al arrancar, la app muestra qué falta en vez de abrir el login.

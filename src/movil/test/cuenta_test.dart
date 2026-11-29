@@ -25,12 +25,12 @@ void main() {
 
     test('en release exige HTTPS', () {
       expect(problemaDeConfiguracion(release: true, url: 'http://192.168.1.50:5021'), contains('https://'));
-      expect(problemaDeConfiguracion(release: true, url: 'https://app.teambenavides.com'), isNull);
+      expect(problemaDeConfiguracion(release: true, url: 'https://sistema.teambenavides.com'), isNull);
     });
 
     test('la política de privacidad está en la web, en el mismo dominio que la API', () {
-      expect(urlPrivacidad(base: 'https://app.teambenavides.com').toString(), 'https://app.teambenavides.com/privacidad');
-      expect(urlPrivacidad(base: 'https://app.teambenavides.com/').toString(), 'https://app.teambenavides.com/privacidad');
+      expect(urlPrivacidad(base: 'https://sistema.teambenavides.com').toString(), 'https://sistema.teambenavides.com/privacidad');
+      expect(urlPrivacidad(base: 'https://sistema.teambenavides.com/').toString(), 'https://sistema.teambenavides.com/privacidad');
     });
   });
 

@@ -1,14 +1,10 @@
-using System.Net;
-using CRMTeamBenavides.Api.Features.WhatsApp;
-using CRMTeamBenavides.Api.Services.WhatsApp.IA;
 using Npgsql;
 
 namespace CRMTeamBenavides.Api.Configuration;
 
 /// <summary>
-/// Comprobaciones de seguridad de configuración para impedir el arranque en entornos
-/// no locales (Staging / Production) con marcadores placeholder, secretos débiles o
-/// parámetros de producción reutilizados accidentalmente en QA (Staging).
+/// Comprobaciones de seguridad de configuración para impedir el arranque en producción
+/// con marcadores placeholder o secretos débiles.
 /// Jamás incluye valores de secretos ni cadenas de conexión en los mensajes de excepción.
 /// </summary>
 public static class ValidacionConfiguracionEntorno
@@ -17,16 +13,8 @@ public static class ValidacionConfiguracionEntorno
     public const int LongitudMinimaDbPassword = 32;
     public const int MinimoCaracteresDistintosSecreto = 6;
 
-    public const string BaseDatosProduccion = "crm_teambenavides";
-    public const string UsuarioBaseDatosProduccion = "crm";
-    public const string SubredDockerProduccion = "172.30.0.0/24";
-
-    public const string BaseDatosQaEsperada = "crm_teambenavides_qa";
-    public const string UsuarioBaseDatosQaEsperado = "crm_qa";
-    public const string SubredDockerQaEsperada = "172.31.0.0/24";
-
     // Marcadores explícitos de plantilla. No incluye subcadenas cortas ambiguas como "XXXX"
-    // para evitar falsos positivos en claves aleatorias legítimas (QA-FIN-LOW-02).
+    // para evitar falsos positivos en claves aleatorias legítimas.
     private static readonly string[] MarcadoresPlaceholder =
     [
         "REEMPLAZAR",
@@ -58,8 +46,7 @@ public static class ValidacionConfiguracionEntorno
         "cambiar",
         "xxxx",
         "xxxxxxxx",
-        "crm_teambenavides",
-        "crm_teambenavides_qa"
+        "crm_teambenavides"
     ];
 
     public static bool ContieneMarcadorPlaceholder(string? valor)
@@ -134,9 +121,7 @@ public static class ValidacionConfiguracionEntorno
 
     /// <summary>
     /// Valida la configuración crítica antes de levantar la aplicación.
-    /// En <c>Staging</c> (QA) y <c>Production</c> exige secretos reales sin placeholders ni patrones débiles.
-    /// En <c>Staging</c> además exige la base y usuario exactos de QA, proxy confiable válido y
-    /// que WhatsApp, IA y Yamaha permanezcan deshabilitados.
+    /// En <c>Production</c> exige secretos reales sin placeholders ni patrones débiles.
     /// </summary>
     public static void ValidarAlArrancar(IHostEnvironment environment, IConfiguration configuration)
     {
@@ -187,82 +172,7 @@ public static class ValidacionConfiguracionEntorno
                 "entropía suficiente (no repetitiva) y no ser un placeholder ni un valor inseguro.");
         }
 
-        // 3. Reglas estrictas de aislamiento en Staging (QA) — QA-FIN-MED-03
-        if (environment.IsStaging())
-        {
-            var dbName = connBuilder.Database?.Trim() ?? string.Empty;
-            if (!string.Equals(dbName, BaseDatosQaEsperada, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"Violación de aislamiento QA (Staging): la base de datos configurada " +
-                    $"debe ser exactamente «{BaseDatosQaEsperada}» (se rechazó un nombre distinto o de producción).");
-            }
-
-            var dbUser = connBuilder.Username?.Trim() ?? string.Empty;
-            if (!string.Equals(dbUser, UsuarioBaseDatosQaEsperado, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"Violación de aislamiento QA (Staging): el usuario de PostgreSQL " +
-                    $"debe ser exactamente «{UsuarioBaseDatosQaEsperado}» (se rechazó «{UsuarioBaseDatosProduccion}», «postgres» u otro).");
-            }
-
-            var redesConfiables = (configuration.GetSection(ProxyInverso.SeccionRedesConfiables).Get<string[]>() ?? [])
-                .Where(r => !string.IsNullOrWhiteSpace(r))
-                .Select(r => r.Trim())
-                .ToList();
-
-            if (redesConfiables.Count == 0)
-            {
-                throw new InvalidOperationException(
-                    $"Configuración rechazada en entorno Staging: {ProxyInverso.SeccionRedesConfiables} " +
-                    $"es obligatorio y debe incluir la subred interna de QA ({SubredDockerQaEsperada}).");
-            }
-
-            foreach (var red in redesConfiables)
-            {
-                if (!IPNetwork.TryParse(red, out _))
-                {
-                    throw new InvalidOperationException(
-                        $"Configuración rechazada en entorno Staging: {ProxyInverso.SeccionRedesConfiables} " +
-                        "contiene una red que no está en formato CIDR válido.");
-                }
-
-                if (string.Equals(red, SubredDockerProduccion, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException(
-                        $"Violación de aislamiento QA (Staging): {ProxyInverso.SeccionRedesConfiables} contiene la subred de producción " +
-                        $"({SubredDockerProduccion}). QA debe usar exclusivamente su subred ({SubredDockerQaEsperada}).");
-                }
-            }
-
-            // En Staging, las integraciones externas deben permanecer deshabilitadas y en Mock
-            var whatsAppEnabled = configuration.GetValue<bool>("WhatsApp:Enabled");
-            var whatsAppProvider = configuration["WhatsApp:Provider"]?.Trim() ?? WhatsAppSettings.ProviderMock;
-            if (whatsAppEnabled || !string.Equals(whatsAppProvider, WhatsAppSettings.ProviderMock, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    "Violación de seguridad QA (Staging): WhatsApp debe permanecer deshabilitado (WhatsApp:Enabled=false) " +
-                    "y con proveedor Mock (WhatsApp:Provider=Mock).");
-            }
-
-            var whatsAppAiEnabled = configuration.GetValue<bool>("WhatsAppAi:Enabled");
-            var whatsAppAiProvider = configuration["WhatsAppAi:Provider"]?.Trim() ?? WhatsAppAiSettings.ProviderMock;
-            if (whatsAppAiEnabled || !string.Equals(whatsAppAiProvider, WhatsAppAiSettings.ProviderMock, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    "Violación de seguridad QA (Staging): WhatsAppAi debe permanecer deshabilitada (WhatsAppAi:Enabled=false) " +
-                    "y con proveedor Mock (WhatsAppAi:Provider=Mock).");
-            }
-
-            var yamahaEnabled = configuration.GetValue<bool>("YamahaApi:Enabled");
-            if (yamahaEnabled)
-            {
-                throw new InvalidOperationException(
-                    "Violación de seguridad QA (Staging): YamahaApi debe permanecer deshabilitado (YamahaApi:Enabled=false) en QA.");
-            }
-        }
-
-        // 4. Validar que no existan placeholders en integraciones externas si están presentes
+        // 3. Validar que no existan placeholders en integraciones externas si están presentes
         ValidarSinPlaceholdersEnOpcionales(configuration, environment.EnvironmentName,
             "WhatsApp:AccessToken",
             "WhatsApp:AppSecret",

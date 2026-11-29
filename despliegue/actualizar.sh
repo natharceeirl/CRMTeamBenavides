@@ -129,10 +129,13 @@ resto() {
   dominio=$(grep '^DOMINIO=' .env | cut -d= -f2-)
   web=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$dominio:443:127.0.0.1" "https://$dominio/" || true)
   api=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$dominio:443:127.0.0.1" "https://$dominio/api/aprobaciones" || true)
+  salud=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$dominio:443:127.0.0.1" "https://$dominio/api/health" || true)
   [ "$web" = 200 ] || falla "La web respondió $web en lugar de 200."
   # Sin sesión la API responde 401: llegó a la API y no se quedó en Caddy.
   [ "$api" = 401 ] || falla "La API respondió $api en lugar de 401."
-  echo "Web: $web. API: $api sin sesión, como corresponde."
+  # /api/health devuelve 200 solo si la API llegó a la base: comprueba API y base, no solo Caddy.
+  [ "$salud" = 200 ] || falla "El health check de la API respondió $salud en lugar de 200 (¿API o base caídas?)."
+  echo "Web: $web. API: $api sin sesión. Salud: $salud."
 
   # Las imágenes de la versión anterior ya no las usa nadie.
   docker image prune -f > /dev/null
