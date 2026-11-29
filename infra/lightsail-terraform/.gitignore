@@ -1,0 +1,15 @@
+# Estado de Terraform: puede contener secretos (contraseñas, claves). Nunca al repositorio.
+*.tfstate
+*.tfstate.*
+
+# Caché de providers y módulos.
+.terraform/
+
+# Variables locales con valores reales (ids, nombres). El ejemplo sí se versiona.
+terraform.tfvars
+
+# Planes guardados y volcados de errores.
+*.tfplan
+crash.log
+
+# El lock de providers (.terraform.lock.hcl) SÍ se versiona: fija las versiones del provider.
