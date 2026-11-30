@@ -56,6 +56,11 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
     public DbSet<MetodoPago> MetodosPago => Set<MetodoPago>();
     public DbSet<Pago> Pagos => Set<Pago>();
 
+    // Facturación electrónica SUNAT
+    public DbSet<EmisorElectronico> EmisoresElectronicos => Set<EmisorElectronico>();
+    public DbSet<SerieComprobante> SeriesComprobante => Set<SerieComprobante>();
+    public DbSet<OutboxComprobante> OutboxComprobantes => Set<OutboxComprobante>();
+
     // Notificaciones
     public DbSet<DispositivoNotificacion> DispositivosNotificacion => Set<DispositivoNotificacion>();
     public DbSet<Notificacion> Notificaciones => Set<Notificacion>();
@@ -475,6 +480,111 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
                 .WithMany(o => o.Comprobantes)
                 .HasForeignKey(c => c.OrdenServicioId)
                 .OnDelete(DeleteBehavior.SetNull);
+
+            // --- Emisión electrónica SUNAT ---
+            entity.Property(c => c.EstadoSunat)
+                .HasConversion<string>()
+                .HasMaxLength(30);
+
+            entity.Property(c => c.Moneda).HasMaxLength(3);
+            entity.Property(c => c.TipoCambio).HasPrecision(10, 4);
+
+            entity.Property(c => c.CondicionPago)
+                .HasConversion<string>()
+                .HasMaxLength(20);
+
+            entity.Property(c => c.ReceptorTipoDocumento).HasMaxLength(1);
+            entity.Property(c => c.ReceptorNumeroDocumento).HasMaxLength(20);
+            entity.Property(c => c.ReceptorRazonSocial).HasMaxLength(300);
+            entity.Property(c => c.ReceptorDireccion).HasMaxLength(500);
+
+            entity.Property(c => c.SunatTicket).HasMaxLength(64);
+            entity.Property(c => c.SunatCodigoRespuesta).HasMaxLength(10);
+            entity.Property(c => c.SunatDescripcionRespuesta).HasMaxLength(1000);
+
+            entity.Property(c => c.XmlRutaRelativa).HasMaxLength(500);
+            entity.Property(c => c.XmlHashSha256).HasMaxLength(64);
+            entity.Property(c => c.CdrRutaRelativa).HasMaxLength(500);
+            entity.Property(c => c.CdrHashSha256).HasMaxLength(64);
+            entity.Property(c => c.HashFirma).HasMaxLength(100);
+
+            entity.Property(c => c.CodigoMotivoNota).HasMaxLength(2);
+            entity.Property(c => c.MotivoNota).HasMaxLength(500);
+
+            entity.HasOne(c => c.ComprobanteAfectado)
+                .WithMany()
+                .HasForeignKey(c => c.ComprobanteAfectadoId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(c => c.EstadoSunat);
+            entity.HasIndex(c => c.ComprobanteAfectadoId);
+        });
+
+        // --- Facturación electrónica SUNAT ---
+        modelBuilder.Entity<EmisorElectronico>(entity =>
+        {
+            entity.ToTable("EmisoresElectronicos");
+
+            entity.Property(e => e.Ruc).IsRequired().HasMaxLength(11);
+            entity.Property(e => e.RazonSocial).IsRequired().HasMaxLength(300);
+            entity.Property(e => e.NombreComercial).HasMaxLength(300);
+            entity.Property(e => e.DireccionFiscal).IsRequired().HasMaxLength(500);
+            entity.Property(e => e.Ubigeo).IsRequired().HasMaxLength(6);
+            entity.Property(e => e.CodigoEstablecimiento).IsRequired().HasMaxLength(4);
+            entity.Property(e => e.CuentaDetracciones).HasMaxLength(50);
+            entity.Property(e => e.UsuarioSolPrincipal).HasMaxLength(50);
+
+            entity.Property(e => e.Ambiente)
+                .HasConversion<string>()
+                .HasMaxLength(20)
+                .IsRequired();
+
+            entity.Property(e => e.CertificadoRutaRelativa).HasMaxLength(500);
+            entity.Property(e => e.CertificadoTitular).HasMaxLength(300);
+            entity.Property(e => e.CertificadoThumbprint).HasMaxLength(100);
+
+            // Un emisor activo por RUC.
+            entity.HasIndex(e => e.Ruc)
+                .IsUnique()
+                .HasFilter("\"Activo\" = true");
+        });
+
+        modelBuilder.Entity<SerieComprobante>(entity =>
+        {
+            entity.ToTable("SeriesComprobante");
+
+            entity.Property(s => s.TipoComprobante)
+                .HasConversion<string>()
+                .HasMaxLength(20)
+                .IsRequired();
+
+            entity.Property(s => s.Serie).IsRequired().HasMaxLength(4);
+            entity.Property(s => s.Descripcion).HasMaxLength(200);
+
+            // Una sola serie activa por (Tipo, Serie): base del correlativo con bloqueo de fila.
+            entity.HasIndex(s => new { s.TipoComprobante, s.Serie })
+                .IsUnique()
+                .HasFilter("\"Activo\" = true");
+        });
+
+        modelBuilder.Entity<OutboxComprobante>(entity =>
+        {
+            entity.ToTable("OutboxComprobantes");
+
+            entity.Property(o => o.IdempotencyKey).IsRequired().HasMaxLength(128);
+            entity.Property(o => o.ReferenciaLote).HasMaxLength(64);
+            entity.Property(o => o.Ticket).HasMaxLength(64);
+            entity.Property(o => o.UltimoError).HasMaxLength(500);
+            entity.Property(o => o.HistorialIntentosJson).HasMaxLength(4000);
+
+            entity.HasOne(o => o.Comprobante)
+                .WithMany()
+                .HasForeignKey(o => o.ComprobanteId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(o => o.IdempotencyKey).IsUnique();
+            entity.HasIndex(o => new { o.Estado, o.ProximoIntentoUtc, o.ReservadoHastaUtc });
+            entity.HasIndex(o => o.ComprobanteId);
         });
 
         modelBuilder.Entity<ConsultaChatbot>()

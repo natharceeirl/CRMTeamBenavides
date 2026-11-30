@@ -1,4 +1,5 @@
 using CRMTeamBenavides.Api.Features.Ventas;
+using CRMTeamBenavides.Api.Services.Facturacion;
 using CRMTeamBenavides.Data;
 using CRMTeamBenavides.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -1367,8 +1368,10 @@ public class VentaService : IVentaService
     {
         if (string.IsNullOrWhiteSpace(request.Tipo) ||
             !Enum.TryParse<TipoComprobante>(request.Tipo.Trim(), ignoreCase: true, out var tipoEnum) ||
-            !Enum.IsDefined(typeof(TipoComprobante), tipoEnum))
+            tipoEnum is not (TipoComprobante.Boleta or TipoComprobante.Factura))
         {
+            // Las notas de crédito/débito tienen su propio flujo de emisión; este endpoint
+            // solo registra el comprobante de la venta (Boleta o Factura).
             return ServiceResult<ComprobanteResponse>.Invalid("El tipo de comprobante no es válido. Solo se permite Boleta o Factura.");
         }
 
@@ -1424,27 +1427,11 @@ public class VentaService : IVentaService
             }
             else
             {
-                // Serializar generación de correlativos por (Tipo, Serie) usando pg_advisory_xact_lock
-                // a nivel de transacción PostgreSQL para evitar números duplicados concurrentes
-                var lockKey = $"comprobante_{tipoEnum.ToString().ToLowerInvariant()}_{serieFinal.ToLowerInvariant()}";
-                await _context.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT pg_advisory_xact_lock(hashtext({lockKey}))");
-
-                var numerosExistentes = await _context.Comprobantes
-                    .Where(c => c.Tipo == tipoEnum.ToString() && c.Serie == serieFinal)
-                    .Select(c => c.Numero)
-                    .ToListAsync();
-
-                int maxNumero = 0;
-                foreach (var numStr in numerosExistentes)
-                {
-                    if (int.TryParse(numStr, out var numVal) && numVal > maxNumero)
-                    {
-                        maxNumero = numVal;
-                    }
-                }
-
-                numeroFinal = (maxNumero + 1).ToString("D6");
+                // Correlativo con bloqueo de fila sobre SerieComprobante (nunca MAX()+1),
+                // dentro de esta misma transacción de emisión.
+                var siguiente = await new SerieComprobanteService(_context)
+                    .ReservarSiguienteNumeroAsync(tipoEnum, serieFinal);
+                numeroFinal = siguiente.ToString("D6");
             }
 
             var comprobante = new Comprobante

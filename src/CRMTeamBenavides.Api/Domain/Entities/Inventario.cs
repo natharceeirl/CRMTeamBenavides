@@ -29,6 +29,12 @@ public class Producto : BaseEntity
     public string? Marca { get; set; }
     public string? FotoUrl { get; set; }
 
+    /// <summary>Código de unidad de medida del catálogo 03 de SUNAT (p. ej. NIU, ZZ). Si es null, se asume NIU.</summary>
+    public string? CodigoUnidadSunat { get; set; }
+
+    /// <summary>Código de producto SUNAT (catálogo 25 / GS1), opcional.</summary>
+    public string? CodigoProductoSunat { get; set; }
+
     /// <summary>
     /// Precio de venta tal como se registró: en <see cref="MonedaPrecio"/> y con IGV si
     /// <see cref="PrecioIncluyeIgv"/>. En soles y al tipo de cambio del día lo traduce

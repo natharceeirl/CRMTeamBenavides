@@ -6,7 +6,9 @@ namespace CRMTeamBenavides.Domain.Entities;
 public enum TipoComprobante
 {
     Boleta,
-    Factura
+    Factura,
+    NotaCredito,
+    NotaDebito
 }
 
 public enum EstadoVenta
@@ -171,4 +173,43 @@ public class Comprobante : BaseEntity
 
     public Guid? OrdenServicioId { get; set; }
     public OrdenServicio? OrdenServicio { get; set; }
+
+    // --- Emisión electrónica SUNAT (todo nullable: no altera el comportamiento previo) ---
+
+    /// <summary>Estado frente a SUNAT, aparte del <see cref="Estado"/> interno/comercial.</summary>
+    public EstadoSunat EstadoSunat { get; set; } = EstadoSunat.NoEnviado;
+
+    /// <summary>Moneda del comprobante (catálogo 02). PEN por defecto.</summary>
+    public string Moneda { get; set; } = "PEN";
+    /// <summary>Tipo de cambio aplicado si la moneda no es PEN.</summary>
+    public decimal? TipoCambio { get; set; }
+
+    public CondicionPagoComprobante CondicionPago { get; set; } = CondicionPagoComprobante.Contado;
+
+    // Datos del receptor congelados al momento de emitir.
+    public string? ReceptorTipoDocumento { get; set; } // catálogo 06 (1=DNI, 6=RUC, 4=CE, 7=Pasaporte)
+    public string? ReceptorNumeroDocumento { get; set; }
+    public string? ReceptorRazonSocial { get; set; }
+    public string? ReceptorDireccion { get; set; }
+
+    // Ticket y respuesta de SUNAT.
+    public string? SunatTicket { get; set; }
+    public string? SunatCodigoRespuesta { get; set; }
+    public string? SunatDescripcionRespuesta { get; set; }
+
+    // Archivos firmado y CDR en disco: ruta + hash SHA-256 (consistente con las fotos).
+    public string? XmlRutaRelativa { get; set; }
+    public string? XmlHashSha256 { get; set; }
+    public string? CdrRutaRelativa { get; set; }
+    public string? CdrHashSha256 { get; set; }
+    /// <summary>DigestValue de la firma, para el QR y la representación impresa.</summary>
+    public string? HashFirma { get; set; }
+
+    // --- Notas de crédito / débito ---
+    /// <summary>Comprobante afectado por esta nota (factura/boleta original).</summary>
+    public Guid? ComprobanteAfectadoId { get; set; }
+    public Comprobante? ComprobanteAfectado { get; set; }
+    /// <summary>Código de motivo: catálogo 09 (nota de crédito) o 10 (nota de débito).</summary>
+    public string? CodigoMotivoNota { get; set; }
+    public string? MotivoNota { get; set; }
 }

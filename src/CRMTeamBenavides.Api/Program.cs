@@ -34,6 +34,7 @@ using CRMTeamBenavides.Api.Features.Aprobaciones;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Api.Services.Almacenamiento;
 using CRMTeamBenavides.Api.Services.Exportacion;
+using CRMTeamBenavides.Api.Services.Facturacion;
 using CRMTeamBenavides.Api.Services.Importacion;
 using CRMTeamBenavides.Api.Services.Notificaciones;
 using CRMTeamBenavides.Api.Services.Yamaha;
@@ -227,6 +228,7 @@ builder.Services.AddScoped<ICategoriaProductoService, CategoriaProductoService>(
 builder.Services.AddScoped<IInventarioService, InventarioService>();
 builder.Services.AddScoped<MotosService>();
 builder.Services.AddScoped<IVentaService, VentaService>();
+builder.Services.AddScoped<ISerieComprobanteService, SerieComprobanteService>();
 builder.Services.AddScoped<IPagoService, PagoService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<IReporteService, ReporteService>();
@@ -392,6 +394,7 @@ using (var seedScope = app.Services.CreateScope())
     var dbContext = seedScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     await RolSeeder.SeedAsync(dbContext);
     await MetodosPagoSeeder.SeedAsync(dbContext);
+    await SeriesComprobanteSeeder.SeedAsync(dbContext);
 
     if (app.Environment.IsDevelopment())
     {

@@ -29,6 +29,12 @@ public class Cliente : BaseEntity
     /// <summary>DNI / RUC histórico (mantenido por retrocompatibilidad de consultas).</summary>
     public string? DocumentoIdentidad { get; set; }
 
+    /// <summary>
+    /// Código de tipo de documento del catálogo 06 de SUNAT (1=DNI, 6=RUC, 4=CE, 7=Pasaporte).
+    /// Permite CE/Pasaporte sin tocar <see cref="TipoDocumento"/>; si es null, se deriva de él.
+    /// </summary>
+    public string? CodigoTipoDocumentoSunat { get; set; }
+
     public string? Telefono { get; set; }
     public string? Email { get; set; }
     public string? Direccion { get; set; }
