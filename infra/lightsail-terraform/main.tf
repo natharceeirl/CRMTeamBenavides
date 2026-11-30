@@ -1,4 +1,5 @@
-# Infraestructura de la plataforma: SOLO AWS Lightsail en us-east-1.
+# Infraestructura de la plataforma: SOLO AWS Lightsail en us-east-2 (Ohio), la única región
+# en la que la SCP de la cuenta deja crear recursos (ver README.md, «Región»).
 #
 # Prohibido en este módulo (se cobran aparte y nos costaron de más en la cuenta
 # provisional): VPC propias, NAT Gateways, EC2, ECS/Fargate, ECR, RDS y balanceadores.
@@ -33,24 +34,34 @@ resource "aws_lightsail_static_ip_attachment" "crm" {
 # Firewall de la instancia. Este recurso REEMPLAZA las reglas por defecto de Lightsail:
 # deja abiertos únicamente TCP 22 (SSH), 80 (HTTP, para el certificado) y 443 (HTTPS).
 # Todo lo demás queda cerrado.
+#
+# Los orígenes (cidrs, ipv6_cidrs) se declaran aunque sean los de por defecto: AWS los
+# devuelve al leer las reglas y, si faltan aquí, cada plan propone recrear el firewall.
+# El 22 queda abierto a todo internet porque los runners de GitHub Actions cambian de IP.
 resource "aws_lightsail_instance_public_ports" "crm" {
   instance_name = aws_lightsail_instance.crm.name
 
   port_info {
-    protocol  = "tcp"
-    from_port = 22
-    to_port   = 22
+    protocol   = "tcp"
+    from_port  = 22
+    to_port    = 22
+    cidrs      = ["0.0.0.0/0"]
+    ipv6_cidrs = ["::/0"]
   }
 
   port_info {
-    protocol  = "tcp"
-    from_port = 80
-    to_port   = 80
+    protocol   = "tcp"
+    from_port  = 80
+    to_port    = 80
+    cidrs      = ["0.0.0.0/0"]
+    ipv6_cidrs = ["::/0"]
   }
 
   port_info {
-    protocol  = "tcp"
-    from_port = 443
-    to_port   = 443
+    protocol   = "tcp"
+    from_port  = 443
+    to_port    = 443
+    cidrs      = ["0.0.0.0/0"]
+    ipv6_cidrs = ["::/0"]
   }
 }

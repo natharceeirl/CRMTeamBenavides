@@ -4,13 +4,16 @@ Para ejecutar **el mismo día** que Team Benavides entregue la cuenta nueva de A
 
 > La plataforma usa **solo Lightsail**. Todo lo demás (EC2, ECS, ECR, VPC, NAT) se cobra aparte y en la cuenta provisional costó más que el servidor.
 
+> **Entregada el 30/11/2026.** El servidor se creó ese día en us-east-2 (ver §4) y la plataforma quedó en línea. Las casillas sin marcar no se verificaron durante el despliegue: se marcan al confirmarlas en la consola.
+
 ## 1. Titularidad y datos fiscales (antes del primer cobro)
 
 Si falta el RUC y la dirección fiscal al momento del primer cobro, AWS aplica **18 % de IGV** automáticamente. Hacer esto **antes** de crear cualquier recurso.
 
 - [ ] El correo raíz de la cuenta es un buzón **de la empresa** (no personal), con acceso para más de una persona.
-- [ ] Hay una **tarjeta en dólares** de Team Benavides cargada como medio de pago.
-- [ ] En **Billing → Tax settings** están registrados el **RUC** y la **dirección fiscal** de Team Benavides.
+- [x] Hay una **tarjeta en dólares** de Team Benavides cargada como medio de pago.
+- [x] En **Billing → Tax settings** están registrados el **RUC** y la **dirección fiscal** de Team Benavides.
+- [x] La cuenta está en **plan de pago**. Las cuentas creadas con el registro nuevo de AWS arrancan en el plan gratuito, y AWS cierra la cuenta cuando ese plan vence. Se cambia desde AWS Settings → Billing → Upgrade.
 - [ ] La moneda y el país de la cuenta son los correctos.
 
 ## 2. Seguridad y gobernanza
@@ -60,11 +63,14 @@ Política IAM mínima para el usuario de NATHARCE:
 
 ## 4. Provisionar y publicar
 
-- [ ] `aws configure` (o variables de entorno) con las credenciales del usuario IAM, región `us-east-1`.
-- [ ] Confirmar los ids: `aws lightsail get-bundles --region us-east-1` y `aws lightsail get-blueprints --region us-east-1`; completar `terraform.tfvars`.
-- [ ] `terraform init && terraform validate && terraform plan`, revisar y `terraform apply` ([infra/lightsail-terraform/README.md](../infra/lightsail-terraform/README.md)).
-- [ ] Crear el registro A **`sistema`** apuntando a la IP estática (`terraform output ip_estatica`).
-- [ ] Cargar los secretos de GitHub Actions (`SERVIDOR_HOST`, `SERVIDOR_SSH_HUELLA`, `SERVIDOR_SSH_CLAVE`) y seguir «Primera vez en un servidor» de [docs/despliegue.md](despliegue.md).
+> **Región us-east-2 (Ohio), no us-east-1.** Una cuenta creada con el registro nuevo de AWS queda como «proyecto» dentro de una organización que administra AWS. Su SCP no se puede editar y solo deja crear recursos en la región principal de la cuenta. En us-east-1, Lightsail solo permite consultas, y `terraform apply` falla con «explicit deny in a service control policy». En otra cuenta creada así, la región permitida se encuentra corriendo `aws lightsail get-instances --region <región>` en cada región: es la única que no responde con ese error, además de us-east-1.
+
+- [x] `aws configure` (o variables de entorno) con las credenciales del usuario IAM, región `us-east-2`.
+- [x] Confirmar los ids: `aws lightsail get-bundles --region us-east-2` y `aws lightsail get-blueprints --region us-east-2`; completar `terraform.tfvars`.
+- [x] `terraform init && terraform validate && terraform plan`, revisar y `terraform apply` ([infra/lightsail-terraform/README.md](../infra/lightsail-terraform/README.md)).
+- [x] Crear el registro A **`sistema`** apuntando a la IP estática (`terraform output ip_estatica`).
+- [x] Seguir «Primera vez en un servidor» de [docs/despliegue.md](despliegue.md).
+- [ ] Actualizar en GitHub Actions `SERVIDOR_HOST` y `SERVIDOR_SSH_HUELLA`, y probar Desplegar. Se reutilizó la llave de despliegue, ya instalada en el servidor nuevo con `restrict,command=`, así que `SERVIDOR_SSH_CLAVE` no cambia.
 
 ## 5. Cuenta provisional `706637772881`: abandonada
 

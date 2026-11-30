@@ -13,13 +13,17 @@ La plataforma corre en un solo servidor con Docker: Caddy recibe el HTTPS y sirv
 
 ## Servidor
 
-**Al 25/11 la plataforma está fuera de línea.** El servidor corría en una cuenta de AWS provisional, que se cerró. Ese mismo día se borró el registro A de `sistema.teambenavides.com`: si seguía apuntando a la IP vieja, AWS podía dársela a otro cliente y ese tercero podía sacar un certificado válido para el subdominio. Hasta que haya servidor nuevo, el botón Desplegar no tiene a dónde conectarse.
+**Desde el 30/11/2026 la plataforma está en línea** en `sistema.teambenavides.com`. Corre en **AWS Lightsail de 2 GB** (decidido el 21/10), en la cuenta de Team Benavides y en la región **us-east-2 (Ohio)**: 2 GB de memoria, 60 GB de disco SSD y 3 TB de transferencia al mes, por US$12 al mes más los snapshots. La instancia se creó con [infra/lightsail-terraform/](../infra/lightsail-terraform/). La IP fija y el número de cuenta no van en este repositorio, que es público.
 
-El servidor nuevo sigue siendo **AWS Lightsail de 2 GB** (decidido el 21/10): 2 GB de memoria, 60 GB de disco SSD y 3 TB de transferencia al mes, por unos US$13 al mes con snapshots. Va en una cuenta a nombre de Team Benavides, con su tarjeta y su RUC; sin RUC, AWS suma el 18 % de IGV. En esa cuenta:
+**Por qué Ohio:** la cuenta se creó con el registro nuevo de AWS, que la deja como «proyecto» dentro de una organización administrada por AWS. Las políticas de esa organización (SCP) no se pueden editar y solo permiten crear recursos en us-east-2. En us-east-1, Lightsail solo deja hacer consultas, y un `terraform apply` falla con «explicit deny in a service control policy». Volver a us-east-1 exigiría activar las funciones avanzadas de la cuenta, un cambio que no se puede deshacer. Desde Arequipa la latencia es la misma.
+
+La cuenta tiene la tarjeta y el RUC de Team Benavides; sin RUC, AWS suma el 18 % de IGV. Está en **plan de pago**: las cuentas creadas con el registro nuevo arrancan en el plan gratuito, y AWS cierra la cuenta cuando ese plan vence. En esa cuenta:
 
 - Solo se crea Lightsail. La plataforma no usa EC2, ECS, ECR ni VPC, que se cobran aparte: en la cuenta provisional, unas pruebas olvidadas en esos servicios costaron más que el servidor.
 - El trabajo diario se hace con un usuario que solo administra Lightsail. El usuario raíz queda para los pagos y la cuenta, con MFA y una contraseña que no se usa en ningún otro lado.
 - Un presupuesto mensual avisa a un correo que alguien lee todos los días.
+
+Antes, la plataforma corría en una cuenta provisional, que se cerró el 25/11. Ese mismo día se borró el registro A de `sistema`: si seguía apuntando a la IP vieja, AWS podía dársela a otro cliente y ese tercero podía sacar un certificado válido para el subdominio. La plataforma estuvo fuera de línea del 25/11 al 30/11, y el servidor nuevo arrancó con la base vacía (ver «Los datos de la cuenta cerrada»).
 
 Medido el 21/10 en Docker, con los datos de desarrollo:
 
@@ -46,20 +50,22 @@ Por eso la web y la app achican cada foto antes de subirla, con la misma regla: 
 
 ### Los datos de la cuenta cerrada
 
-AWS guarda el servidor y sus snapshots 90 días desde el cierre y después los borra. Las copias de `pg_dump` estaban en el mismo disco, y no había copia fuera del servidor. Para sacar la base y las fotos hay que reabrir la cuenta: solo lo puede hacer el usuario raíz, desde la consola y sin saldo pendiente, y al reabrirla vuelve a cobrar todo lo que quede en ella. Con la cuenta abierta se sigue «Mudar a otro servidor» y después se vuelve a cerrar.
+AWS guarda el servidor y sus snapshots 90 días desde el cierre y después los borra. Las copias de `pg_dump` estaban en el mismo disco, y no había copia fuera del servidor. Para sacar la base y las fotos hay que reabrir la cuenta: solo lo puede hacer el usuario raíz, desde la consola y sin saldo pendiente, y al reabrirla vuelve a cobrar todo lo que quede en ella. Con la cuenta abierta se sigue «Mudar a otro servidor» y después se vuelve a cerrar. **El 29/11 se decidió no rescatar nada y no reabrirla**: el servidor nuevo empezó con la base vacía, y AWS borra la cuenta provisional sola hacia el 23/02/2027.
 
 ## Primera vez en un servidor
 
 Hace falta el servidor con Docker y el swap, el DNS del dominio apuntando a él y los puertos 80 y 443 abiertos. Los comandos se corren en `despliegue/`, salvo el del paso 3.
 
-0. Crear la instancia de Lightsail (Ubuntu 24.04, plan de 2 GB) con `despliegue/preparar-servidor.sh` pegado en «Agregar script de lanzamiento». En el primer arranque, el script crea el swap, instala Docker y Compose y clona `main` en `/opt/crm-team-benavides`. Cuando termina, `/var/log/cloud-init-output.log` dice «Servidor listo». En otro servidor se corre una vez con `sudo sh preparar-servidor.sh`. Lightsail corre el script con `sh` y no con `bash`, así que el script no usa nada propio de `bash`.
+0. Crear la instancia de Lightsail (Ubuntu 24.04, plan de 2 GB) con [infra/lightsail-terraform/](../infra/lightsail-terraform/), que le pasa `despliegue/preparar-servidor.sh` como script de arranque, o desde la consola, con ese script pegado en «Agregar script de lanzamiento». En el primer arranque, el script crea el swap, instala Docker y Compose y clona `main` en `/opt/crm-team-benavides`. Cuando termina, `/var/log/cloud-init-output.log` dice «Servidor listo». En otro servidor se corre una vez con `sudo sh preparar-servidor.sh`. Lightsail corre el script con `sh` y no con `bash`, así que el script no usa nada propio de `bash`.
 1. En `/opt/crm-team-benavides/despliegue`, crear el `.env`:
 
    ```
    cp .env.ejemplo .env
    ```
 
-   Completar `DOMINIO`, `POSTGRES_PASSWORD` y `JWT_SECRET_KEY`. `DECOLECTA_TOKEN` es opcional: con él, el DNI y el RUC completan el nombre del cliente o proveedor; sin él, se escribe a mano. Las claves se generan con `openssl rand -hex 32` y `openssl rand -hex 48`.
+   Completar `DOMINIO`, `POSTGRES_PASSWORD` y `JWT_SECRET_KEY`. `DECOLECTA_TOKEN` es opcional: con él, el DNI y el RUC completan el nombre del cliente o proveedor; sin él, se escribe a mano. Las claves se generan con `openssl rand -hex 32` y `openssl rand -hex 48`, en el mismo servidor, para que nunca salgan de él.
+
+   En un servidor recién creado conviene arrancar con `HSTS_SEGUNDOS=86400` (un día) y subirlo a un año cuando el HTTPS lleve unos días estable. Con un año desde el primer día, cualquier problema con el certificado deja el sitio bloqueado en los navegadores, sin forma de saltar el aviso.
 2. Levantar solo la base:
 
    ```
@@ -84,6 +90,8 @@ Hace falta el servidor con Docker y el swap, el DNS del dominio apuntando a él 
    docker compose run --rm api crear-gerencia
    ```
 
+   `run` usa la imagen de la API y, si todavía no existe, la compila en ese momento. El 30/11 se compiló antes con `docker compose build api`.
+
 6. Compilar las imágenes de a una y levantar todo:
 
    ```
@@ -97,6 +105,14 @@ Hace falta el servidor con Docker y el swap, el DNS del dominio apuntando a él 
    Al arrancar, la API deja dos avisos que no son errores:
    - las llaves de Data Protection se guardan sin cifrar, lo que en un volumen del servidor es aceptable;
    - no encuentra un puerto HTTPS para redirigir. Lo provoca el chequeo de salud interno, que entra por HTTP; detrás de Caddy la API ya ve HTTPS.
+
+7. Con la base vacía, la próxima orden sale como OS-000001. Antes de que el taller cree la primera, fijar la secuencia para que siga al talonario. Si la próxima es la N, se pone N−1; por ejemplo, para que la próxima sea la 950:
+
+   ```
+   docker compose exec -T db psql -U crm -d crm_teambenavides -c "SELECT setval('\"OrdenServicioNumeroSeq\"', 949, true);"
+   ```
+
+   Después se carga el catálogo de repuestos desde el importador de Excel de la web.
 
 ## Actualizar
 
@@ -200,7 +216,7 @@ pg_restore --no-owner --no-privileges --exit-on-error -d <base> crm-AAAAMMDD-HHM
 
 ### Las fotos no están en esta copia
 
-`pg_dump` copia la base, no los archivos. Las fotos de las órdenes viven en el volumen `datos-api` y hoy solo las cubren los snapshots de Lightsail. Si se restaura la base sola, las órdenes muestran fotos que ya no existen: pasó en el ensayo del 21/10. Para volver a una fecha hay que restaurar la base y las fotos de ese mismo día.
+`pg_dump` copia la base, no los archivos. Las fotos de las órdenes viven en el volumen `datos-api`. En la cuenta provisional las cubrían los snapshots de Lightsail; en el servidor nuevo todavía no están activados (ver «Pendiente»), así que hoy solo las cubre la copia externa semanal. Si se restaura la base sola, las órdenes muestran fotos que ya no existen: pasó en el ensayo del 21/10. Para volver a una fecha hay que restaurar la base y las fotos de ese mismo día.
 
 ### Fuera del servidor
 
@@ -348,5 +364,6 @@ En Docker, `docker-compose.yml` arma estas variables a partir del `.env`. Sin Do
 
 ## Pendiente
 
-- **Servidor nuevo** en la cuenta de AWS de Team Benavides, con el registro A `sistema` y los secretos de GitHub apuntando a él (ver «Servidor»). El día que entreguen la cuenta se sigue el [checklist de entrega](entrega-cuenta-aws.md) y se provisiona con [infra/lightsail-terraform/](../infra/lightsail-terraform/).
+- **Snapshots de Lightsail:** la instancia nueva no tiene snapshots automáticos, así que hoy las fotos y las llaves de Data Protection solo se respaldan con la copia externa semanal (`copia-externa.sh`). Hay que activarlos en el módulo de Terraform.
+- **HSTS:** el servidor arrancó el 30/11 con `HSTS_SEGUNDOS=86400`. Hay que subirlo a `31536000` cuando el HTTPS lleve unos días estable: se edita el `.env` y se corre `docker compose up -d caddy`.
 - **Copia de la base y de las fotos fuera del servidor**, por ejemplo a Cloudflare R2.

@@ -1,11 +1,13 @@
 # Copiar como terraform.tfvars y completar. terraform.tfvars NO se versiona (.gitignore).
 #
 # Antes del primer «terraform apply», confirmar los dos ids con la cuenta real:
-#   aws lightsail get-bundles    --region us-east-1   # bundle_id del plan 2 GB (2 vCPU, 60 GB SSD)
-#   aws lightsail get-blueprints --region us-east-1   # blueprint_id de Ubuntu 24.04 LTS
+#   aws lightsail get-bundles    --region us-east-2   # bundle_id del plan 2 GB (2 vCPU, 60 GB SSD)
+#   aws lightsail get-blueprints --region us-east-2   # blueprint_id de Ubuntu 24.04 LTS
+#
+# Región us-east-2: la SCP de la cuenta (registro nuevo de AWS) no deja crear en us-east-1.
 
-region              = "us-east-1"
-zona_disponibilidad = "us-east-1a"
+region              = "us-east-2"
+zona_disponibilidad = "us-east-2a"
 nombre_instancia    = "crm-team-benavides"
 
 # Valores de referencia: confirmarlos con los comandos de arriba antes del apply.
