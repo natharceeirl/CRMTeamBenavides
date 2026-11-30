@@ -1416,21 +1416,31 @@ public class VentaService : IVentaService
 
         var serieDefecto = tipoEnum == TipoComprobante.Factura ? "F001" : "B001";
         var serieFinal = string.IsNullOrWhiteSpace(request.Serie) ? serieDefecto : request.Serie.Trim().ToUpperInvariant();
+        var numeroManual = string.IsNullOrWhiteSpace(request.Numero) ? null : request.Numero.Trim();
+
+        if (numeroManual is null && serieFinal.Length != SerieComprobanteService.LargoSerie)
+        {
+            return ServiceResult<ComprobanteResponse>.Invalid(
+                $"Para numerar automáticamente, la serie debe tener {SerieComprobanteService.LargoSerie} caracteres (p. ej. B001). " +
+                "Si es de otro talonario, escribe también el número.");
+        }
 
         await using var transaction = await _context.Database.BeginTransactionAsync();
         try
         {
+            // Correlativo con bloqueo de fila sobre SerieComprobante (nunca MAX()+1), dentro
+            // de esta misma transacción de emisión. Un número escrito a mano sube el contador
+            // para que la numeración automática no lo repita después.
+            var series = new SerieComprobanteService(_context);
             string numeroFinal;
-            if (!string.IsNullOrWhiteSpace(request.Numero))
+            if (numeroManual is not null)
             {
-                numeroFinal = request.Numero.Trim();
+                numeroFinal = numeroManual;
+                await series.RegistrarNumeroManualAsync(tipoEnum, serieFinal, numeroManual);
             }
             else
             {
-                // Correlativo con bloqueo de fila sobre SerieComprobante (nunca MAX()+1),
-                // dentro de esta misma transacción de emisión.
-                var siguiente = await new SerieComprobanteService(_context)
-                    .ReservarSiguienteNumeroAsync(tipoEnum, serieFinal);
+                var siguiente = await series.ReservarSiguienteNumeroAsync(tipoEnum, serieFinal);
                 numeroFinal = siguiente.ToString("D6");
             }
 
