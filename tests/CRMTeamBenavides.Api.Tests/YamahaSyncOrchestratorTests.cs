@@ -19,11 +19,23 @@ using Xunit;
 namespace CRMTeamBenavides.Api.Tests;
 
 /// <summary>
+/// Las pruebas del orquestador comparten sus semáforos estáticos con las de integración de
+/// Yamaha, así que no corren en paralelo con ninguna otra colección. No usan el fixture de
+/// PostgreSQL: trabajan con la base en memoria y tienen que pasar sin un PostgreSQL local,
+/// como en el workflow «Desplegar».
+/// </summary>
+[CollectionDefinition(Nombre, DisableParallelization = true)]
+public class YamahaSincronizacionSecuencialCollection
+{
+    public const string Nombre = "YamahaSincronizacionSecuencial";
+}
+
+/// <summary>
 /// Pruebas unitarias para YamahaSyncOrchestrator.
 /// Valida el ciclo de vida completo de sincronización, auditoría append-only,
 /// cálculo determinista de hash SHA-256, manejo de errores y simulación segura.
 /// </summary>
-[Collection("PostgresIntegrationTests")]
+[Collection(YamahaSincronizacionSecuencialCollection.Nombre)]
 public class YamahaSyncOrchestratorTests
 {
     private static ApplicationDbContext CrearDbContextMemoria()
