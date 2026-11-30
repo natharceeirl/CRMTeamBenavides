@@ -66,17 +66,9 @@ Política IAM mínima para el usuario de NATHARCE:
 - [ ] Crear el registro A **`sistema`** apuntando a la IP estática (`terraform output ip_estatica`).
 - [ ] Cargar los secretos de GitHub Actions (`SERVIDOR_HOST`, `SERVIDOR_SSH_HUELLA`, `SERVIDOR_SSH_CLAVE`) y seguir «Primera vez en un servidor» de [docs/despliegue.md](despliegue.md).
 
-## 5. Protocolo de rescate de la cuenta vieja `706637772881` (si hace falta)
+## 5. Cuenta provisional `706637772881`: abandonada
 
-La cuenta provisional se cerró el **25/11/2026**; AWS borra sus datos y snapshots a los 90 días (**~23/02/2027**). Solo el usuario raíz puede reabrirla, y **al reabrirla AWS vuelve a cobrar todo lo que quede dentro**. Por eso se hace rápido y se vuelve a cerrar. Hacerlo solo si se necesitan la base y las fotos de esa cuenta.
-
-Reservar ~1 hora y, con la cuenta reabierta:
-
-- [ ] **Borrar de inmediato lo que cobra de más:** NAT Gateways, servicios y clusters de **ECS**, repositorios de **ECR** e **IPs elásticas** sin usar.
-- [ ] Si el servidor viejo sigue como snapshot, crear/confirmar un **snapshot manual** de la instancia antes de tocar nada.
-- [ ] Extraer del servidor viejo la **base** (`pg_dump`) y el volumen **`datos-api`** (fotos + llaves), siguiendo «Mudar a otro servidor» de [docs/despliegue.md](despliegue.md#mudar-a-otro-servidor). Guardar ambos **fuera de AWS**.
-- [ ] Verificar que los dos archivos bajaron completos y se pueden leer (`pg_restore --list`).
-- [ ] **Volver a cerrar la cuenta** `706637772881`.
+Se decidió **crear todo de cero**: no se rescata nada de la cuenta provisional, así que el servidor nuevo arranca con la base vacía (ver «Primera vez en un servidor» en [docs/despliegue.md](despliegue.md)). La cuenta se cerró el **25/11/2026** y AWS la borra sola a los ~90 días (**~23/02/2027**). **No reabrirla:** reabrirla vuelve a cobrar todo lo que quede dentro. Se deja vencer sin tocarla.
 
 ---
 
