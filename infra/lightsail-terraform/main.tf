@@ -15,6 +15,16 @@ resource "aws_lightsail_instance" "crm" {
   bundle_id         = var.bundle_id
   user_data         = file("${path.module}/../../despliegue/preparar-servidor.sh")
 
+  # Snapshot automático diario de todo el disco (base, fotos y llaves de Data Protection).
+  # Lightsail guarda los últimos 7. La hora va en UTC y en horas exactas: 09:00 UTC son las
+  # 04:00 de Perú, una hora después de la copia diaria de la base (HORA_RESPALDO=03:00).
+  # No reemplaza la copia externa semanal: los snapshots se pierden con la cuenta de AWS.
+  add_on {
+    type          = "AutoSnapshot"
+    snapshot_time = "09:00"
+    status        = "Enabled"
+  }
+
   tags = {
     Proyecto = "crm-team-benavides"
     Gestion  = "terraform"

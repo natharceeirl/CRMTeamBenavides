@@ -6,7 +6,7 @@ Infraestructura como código de la plataforma, **acotada a AWS Lightsail en `us-
 
 | Recurso | Para qué |
 |---|---|
-| `aws_lightsail_instance` | La instancia `crm-team-benavides` (Ubuntu 24.04, plan 2 GB) con `preparar-servidor.sh` como script de arranque |
+| `aws_lightsail_instance` | La instancia `crm-team-benavides` (Ubuntu 24.04, plan 2 GB) con `preparar-servidor.sh` como script de arranque y un snapshot automático diario a las 09:00 UTC (se guardan los últimos 7) |
 | `aws_lightsail_static_ip` + `_attachment` | IP pública fija, para el registro A `sistema` del dominio |
 | `aws_lightsail_instance_public_ports` | Firewall: **solo** TCP 22, 80 y 443; cierra el resto |
 

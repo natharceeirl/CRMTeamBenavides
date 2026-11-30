@@ -139,6 +139,11 @@ resto() {
 
   # Las imágenes de la versión anterior ya no las usa nadie.
   docker image prune -f > /dev/null
+  # La caché de compilación crece con cada despliegue y el disco es de 60 GB. Se guarda la
+  # de la última semana, para que dos despliegues seguidos sigan siendo rápidos. Si falla,
+  # solo avisa: la versión nueva ya está arriba.
+  docker builder prune -f --filter until=168h > /dev/null \
+    || echo "Aviso: no se pudo limpiar la caché de compilación."
   paso "Desplegado $(git log --oneline -1)"
 }
 

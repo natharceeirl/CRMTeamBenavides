@@ -137,7 +137,8 @@ El workflow hace dos cosas:
    - hace una copia de la base;
    - aplica las migraciones nuevas, si se pidió;
    - levanta los contenedores nuevos y espera a que queden sanos;
-   - comprueba, a través de Caddy, que la web responde 200 y la API responde 401 sin sesión.
+   - comprueba, a través de Caddy, que la web responde 200 y la API responde 401 sin sesión;
+   - al final borra las imágenes que ya no se usan y la caché de compilación de más de una semana.
 
 Al cambiar los contenedores, la web deja de responder unos segundos: conviene desplegar fuera del horario del taller. La base y los volúmenes no se tocan.
 
@@ -216,7 +217,7 @@ pg_restore --no-owner --no-privileges --exit-on-error -d <base> crm-AAAAMMDD-HHM
 
 ### Las fotos no están en esta copia
 
-`pg_dump` copia la base, no los archivos. Las fotos de las órdenes viven en el volumen `datos-api`. En la cuenta provisional las cubrían los snapshots de Lightsail; en el servidor nuevo todavía no están activados (ver «Pendiente»), así que hoy solo las cubre la copia externa semanal. Si se restaura la base sola, las órdenes muestran fotos que ya no existen: pasó en el ensayo del 21/10. Para volver a una fecha hay que restaurar la base y las fotos de ese mismo día.
+`pg_dump` copia la base, no los archivos. Las fotos de las órdenes viven en el volumen `datos-api`. Las cubren los snapshots automáticos de Lightsail, activados el 30/11 en el módulo de Terraform: uno por día a las 04:00 de Perú, y se guardan los últimos 7. Esos snapshots se pierden con la cuenta de AWS, así que no reemplazan la copia externa semanal. Si se restaura la base sola, las órdenes muestran fotos que ya no existen: pasó en el ensayo del 21/10. Para volver a una fecha hay que restaurar la base y las fotos de ese mismo día.
 
 ### Fuera del servidor
 
@@ -364,6 +365,5 @@ En Docker, `docker-compose.yml` arma estas variables a partir del `.env`. Sin Do
 
 ## Pendiente
 
-- **Snapshots de Lightsail:** la instancia nueva no tiene snapshots automáticos, así que hoy las fotos y las llaves de Data Protection solo se respaldan con la copia externa semanal (`copia-externa.sh`). Hay que activarlos en el módulo de Terraform.
 - **HSTS:** el servidor arrancó el 30/11 con `HSTS_SEGUNDOS=86400`. Hay que subirlo a `31536000` cuando el HTTPS lleve unos días estable: se edita el `.env` y se corre `docker compose up -d caddy`.
 - **Copia de la base y de las fotos fuera del servidor**, por ejemplo a Cloudflare R2.
