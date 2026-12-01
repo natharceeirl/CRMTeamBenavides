@@ -59,6 +59,12 @@ services:
       # DNI (RENIEC) y RUC (SUNAT) con Decolecta para completar clientes y proveedores.
       # Sin token, la consulta avisa y el nombre se escribe a mano.
       Decolecta__Token: ${DECOLECTA_TOKEN:-}
+      # Facturación electrónica SUNAT: Mock por defecto (no sale nada a SUNAT). Produccion
+      # exige el emisor en Produccion (configurar-emisor), el certificado real y la clave SOL.
+      Facturacion__Modo: ${FACTURACION_MODO:-Mock}
+      Facturacion__CertificadoPassword: ${FACTURACION_CERTIFICADO_PASSWORD:-}
+      Facturacion__ClaveSol: ${FACTURACION_CLAVE_SOL:-}
+      Facturacion__AlgoritmoFirma: ${FACTURACION_ALGORITMO_FIRMA:-Sha256}
       # Yamaha v3: integración de servicios de datos (Ventas, Stock, Servicio Técnico).
       # Permanece en "false" por defecto hasta tener credenciales y autorización para enviar.
       YamahaApi__Enabled: ${YAMAHA_ENABLED:-false}

@@ -203,6 +203,7 @@ De lo pedido el 15/09, la matriz de roles y el flujo de estados quedaron resuelt
 - Plan de implementación: [docs/plan-implementacion.md](docs/plan-implementacion.md). Versión visual: https://claude.ai/artifact/UyERKrdu6H5VUbopk3GTXT. Las páginas de claude.ai son privadas hasta que su dueño las comparte, así que la referencia del equipo es la copia del repositorio.
 - Resumen de cambios de la reunión del 25/09: [docs/resumen-cambios-reunion.md](docs/resumen-cambios-reunion.md).
 - Reglas del módulo de compras: [docs/modulo-compras.md](docs/modulo-compras.md).
+- Facturación electrónica SUNAT (facturador propio, Beta y producción): [docs/facturacion-electronica.md](docs/facturacion-electronica.md).
 - Notificaciones: [docs/notificaciones.md](docs/notificaciones.md).
 - Despliegue: [docs/despliegue.md](docs/despliegue.md). Incluye el comando `crear-gerencia` para el primer usuario de Gerencia, los límites del login y cómo mudar la base y las fotos a otro servidor.
 - Referencia visual del portal del cliente: [docs/referencias/app-cliente.html](docs/referencias/app-cliente.html). Versión publicada: https://claude.ai/artifact/JqzMRP5fjiEZXdRDvFmjDL

@@ -16,8 +16,8 @@ public sealed record ResultadoEmision(
 
 /// <summary>
 /// Emisión electrónica de un comprobante ya registrado: genera y firma el XML UBL 2.1, lo
-/// guarda en disco con su SHA-256 y, en una factura, lo envía a SUNAT por <c>sendBill</c>.
-/// Todavía no está conectado al registro del comprobante ni a la cola de envío (Pasos 3 y 4).
+/// guarda en disco con su SHA-256 y lo envía a SUNAT por <c>sendBill</c>. Todavía no está
+/// conectado al registro del comprobante ni a la cola de envío (Paso 4).
 /// </summary>
 public interface IEmisionElectronicaService
 {
@@ -28,10 +28,14 @@ public interface IEmisionElectronicaService
     Task<ServiceResult<ResultadoEmision>> GenerarYFirmarAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default);
 
     /// <summary>
-    /// Envía una factura firmada. El reintento es seguro: SUNAT no registra dos veces el mismo
-    /// comprobante y responde 1033, que se toma como aceptado.
+    /// Envía un comprobante firmado por <c>sendBill</c>: facturas siempre; boletas solo en Beta,
+    /// para validar su XML (en producción van por Resumen Diario). El reintento es seguro:
+    /// SUNAT no registra dos veces el mismo comprobante y responde 1033, que se toma como aceptado.
     /// </summary>
-    Task<ServiceResult<ResultadoEmision>> EnviarFacturaAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default);
+    Task<ServiceResult<ResultadoEmision>> EnviarComprobanteAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default);
+
+    /// <summary>Firma si hace falta (sin firmar o rechazado) y envía.</summary>
+    Task<ServiceResult<ResultadoEmision>> EmitirAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default);
 }
 
 public sealed class EmisionElectronicaService : IEmisionElectronicaService
@@ -155,7 +159,31 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
             comprobante.Id, nombre, comprobante.EstadoSunat, comprobante.HashFirma, null, null, []));
     }
 
-    public async Task<ServiceResult<ResultadoEmision>> EnviarFacturaAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
+    public async Task<ServiceResult<ResultadoEmision>> EmitirAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
+    {
+        var estado = await _context.Comprobantes
+            .Where(c => c.Id == comprobanteId && c.Activo)
+            .Select(c => (EstadoSunat?)c.EstadoSunat)
+            .FirstOrDefaultAsync(ct);
+
+        if (estado is null)
+        {
+            return ServiceResult<ResultadoEmision>.NotFound();
+        }
+
+        if (estado is EstadoSunat.NoEnviado or EstadoSunat.Rechazado)
+        {
+            var firma = await GenerarYFirmarAsync(comprobanteId, usuarioId, ct);
+            if (!firma.IsSuccess)
+            {
+                return firma;
+            }
+        }
+
+        return await EnviarComprobanteAsync(comprobanteId, usuarioId, ct);
+    }
+
+    public async Task<ServiceResult<ResultadoEmision>> EnviarComprobanteAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
     {
         var comprobante = await _context.Comprobantes
             .Include(c => c.Venta)
@@ -166,7 +194,10 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
             return ServiceResult<ResultadoEmision>.NotFound();
         }
 
-        if (!string.Equals(comprobante.Tipo, nameof(TipoComprobante.Factura), StringComparison.OrdinalIgnoreCase))
+        var esFactura = string.Equals(comprobante.Tipo, nameof(TipoComprobante.Factura), StringComparison.OrdinalIgnoreCase);
+        var esBoletaEnBeta = string.Equals(comprobante.Tipo, nameof(TipoComprobante.Boleta), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(_settings.Modo, FacturacionSettings.ModoBeta, StringComparison.OrdinalIgnoreCase);
+        if (!esFactura && !esBoletaEnBeta)
         {
             return ServiceResult<ResultadoEmision>.Invalid(
                 "Solo las facturas se envían una por una; las boletas van en el Resumen Diario.");
@@ -175,7 +206,7 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
         if (!EstadosQuePermitenEnviar.Contains(comprobante.EstadoSunat) || string.IsNullOrEmpty(comprobante.XmlRutaRelativa))
         {
             return ServiceResult<ResultadoEmision>.Invalid(
-                $"La factura está en estado {comprobante.EstadoSunat}: solo se envía una factura firmada que SUNAT no haya aceptado.");
+                $"El comprobante está en estado {comprobante.EstadoSunat}: solo se envía uno firmado que SUNAT no haya aceptado.");
         }
 
         var xml = await _almacenamiento.LeerAsync(comprobante.XmlRutaRelativa, ct);
@@ -197,8 +228,14 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
         {
             respuesta = await _sunat.EnviarComprobanteAsync($"{nombre}.zip", zip, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (ConfiguracionFacturacionException ex)
         {
+            // No salió nada: falta configuración o el ambiente del emisor no coincide con el modo.
+            return ServiceResult<ResultadoEmision>.Invalid(ex.Message);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Incluye el timeout de HttpClient, que llega como TaskCanceledException.
             // Resultado incierto: puede que SUNAT lo haya recibido. Reintentar es seguro (1033).
             _logger.LogWarning(ex, "Sin respuesta de SUNAT ({Modo}) al enviar {Archivo}", _sunat.Modo, nombre);
             comprobante.SunatDescripcionRespuesta = "Sin respuesta de SUNAT; se puede reintentar.";

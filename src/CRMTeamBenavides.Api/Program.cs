@@ -31,6 +31,7 @@ using CRMTeamBenavides.Api.Features.WhatsApp;
 using CRMTeamBenavides.Api.Features.Citas;
 using CRMTeamBenavides.Api.Features.PedidosLima;
 using CRMTeamBenavides.Api.Features.Aprobaciones;
+using CRMTeamBenavides.Api.Features.Facturacion;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Api.Services.Almacenamiento;
 using CRMTeamBenavides.Api.Services.Exportacion;
@@ -57,8 +58,9 @@ using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// El comando crear-gerencia pregunta por la terminal: sin el detalle de cada consulta de EF entre las preguntas.
-if (ComandoGerencia.EsComando(args))
+// Los comandos de consola (crear-gerencia, configurar-emisor) escriben en la terminal: sin el
+// detalle de cada consulta de EF entre sus mensajes.
+if (ComandoGerencia.EsComando(args) || ComandoEmisor.EsComando(args))
 {
     builder.Logging.AddFilter((_, nivel) => nivel >= LogLevel.Warning);
 }
@@ -414,6 +416,12 @@ if (ComandoGerencia.EsComando(args))
     return;
 }
 
+if (ComandoEmisor.EsComando(args))
+{
+    Environment.ExitCode = await ComandoEmisor.EjecutarAsync(app.Services, args);
+    return;
+}
+
 app.UseHttpsRedirection();
 app.UseCors(CorsPolicyName);
 app.UseRateLimiter();
@@ -440,6 +448,7 @@ app.MapInventarioEndpoints();
 app.MapMotoEndpoints();
 app.MapConsultaDocumentoEndpoints();
 app.MapVentaEndpoints();
+app.MapFacturacionEndpoints();
 app.MapDashboardEndpoints();
 app.MapReporteEndpoints();
 app.MapChatbotEndpoints();

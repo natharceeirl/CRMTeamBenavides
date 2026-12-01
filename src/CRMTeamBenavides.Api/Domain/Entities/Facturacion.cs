@@ -13,6 +13,7 @@ public enum AmbienteSunat
 /// <c>Comprobante.Estado</c>, que no se toca). Un <see cref="Rechazado"/> se corrige y
 /// se reenvía con el MISMO serie-número; solo <see cref="Aceptado"/> quema el correlativo.
 /// </summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))]
 public enum EstadoSunat
 {
     /// <summary>Aún no se genera ni firma el XML (registro meramente interno).</summary>
