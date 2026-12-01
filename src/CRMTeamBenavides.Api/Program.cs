@@ -229,6 +229,9 @@ builder.Services.AddScoped<IInventarioService, InventarioService>();
 builder.Services.AddScoped<MotosService>();
 builder.Services.AddScoped<IVentaService, VentaService>();
 builder.Services.AddScoped<ISerieComprobanteService, SerieComprobanteService>();
+
+// Facturación electrónica SUNAT (Mock por defecto; el envío real llega en el Paso 3).
+builder.Services.AddFacturacionElectronica(builder.Configuration);
 builder.Services.AddScoped<IPagoService, PagoService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<IReporteService, ReporteService>();

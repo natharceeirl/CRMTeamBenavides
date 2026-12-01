@@ -26,13 +26,17 @@ COPY --from=script-migraciones /salida/migraciones.sql /
 # La imagen que se despliega: la última, la que construye docker compose.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS api
 WORKDIR /app
-# Fotos de las órdenes y llaves de Data Protection van en un volumen montado en /datos.
-# La API corre con el usuario sin privilegios de la imagen (app), dueño de esa carpeta.
-RUN mkdir -p /datos/fotos /datos/llaves && chown -R app:app /datos
+# Fotos de las órdenes, llaves de Data Protection y comprobantes electrónicos (XML firmado,
+# CDR y certificado .pfx) van en un volumen montado en /datos, que entra en la copia externa.
+# La API corre con el usuario sin privilegios de la imagen (app), dueño de esa carpeta. En un
+# volumen que ya existía, la API crea las carpetas nuevas la primera vez que las usa.
+RUN mkdir -p /datos/fotos /datos/llaves /datos/comprobantes /datos/certificados && chown -R app:app /datos
 COPY --from=compilacion /publicado .
 USER app
 ENV Almacenamiento__RutaBase=/datos/fotos \
-    DataProtection__RutaLlaves=/datos/llaves
+    DataProtection__RutaLlaves=/datos/llaves \
+    Facturacion__RutaArchivos=/datos/comprobantes \
+    Facturacion__RutaCertificados=/datos/certificados
 EXPOSE 8080
 # La imagen no trae curl: /health se pide con bash. Responde «Healthy» si llega a la base.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=3 \

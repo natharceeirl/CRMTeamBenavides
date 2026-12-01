@@ -1,0 +1,317 @@
+using CRMTeamBenavides.Data;
+using CRMTeamBenavides.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace CRMTeamBenavides.Api.Services.Facturacion;
+
+public sealed record ResultadoEmision(
+    Guid ComprobanteId,
+    string NombreArchivo,
+    EstadoSunat EstadoSunat,
+    string? HashFirma,
+    string? CodigoRespuesta,
+    string? DescripcionRespuesta,
+    IReadOnlyList<string> Observaciones);
+
+/// <summary>
+/// Emisión electrónica de un comprobante ya registrado: genera y firma el XML UBL 2.1, lo
+/// guarda en disco con su SHA-256 y, en una factura, lo envía a SUNAT por <c>sendBill</c>.
+/// Todavía no está conectado al registro del comprobante ni a la cola de envío (Pasos 3 y 4).
+/// </summary>
+public interface IEmisionElectronicaService
+{
+    /// <summary>
+    /// Genera y firma el XML. Se puede repetir mientras SUNAT no lo haya aceptado: un
+    /// rechazado se corrige y se vuelve a firmar con el mismo serie-número.
+    /// </summary>
+    Task<ServiceResult<ResultadoEmision>> GenerarYFirmarAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Envía una factura firmada. El reintento es seguro: SUNAT no registra dos veces el mismo
+    /// comprobante y responde 1033, que se toma como aceptado.
+    /// </summary>
+    Task<ServiceResult<ResultadoEmision>> EnviarFacturaAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default);
+}
+
+public sealed class EmisionElectronicaService : IEmisionElectronicaService
+{
+    private static readonly EstadoSunat[] EstadosQuePermitenFirmar =
+        [EstadoSunat.NoEnviado, EstadoSunat.Firmado, EstadoSunat.Rechazado];
+
+    private static readonly EstadoSunat[] EstadosQuePermitenEnviar =
+        [EstadoSunat.Firmado, EstadoSunat.EnColaEnvio];
+
+    private readonly ApplicationDbContext _context;
+    private readonly IAlmacenamientoComprobantes _almacenamiento;
+    private readonly ICertificadoDigitalProvider _certificados;
+    private readonly ISunatProvider _sunat;
+    private readonly IAuditoriaService _auditoria;
+    private readonly FacturacionSettings _settings;
+    private readonly ILogger<EmisionElectronicaService> _logger;
+
+    public EmisionElectronicaService(
+        ApplicationDbContext context,
+        IAlmacenamientoComprobantes almacenamiento,
+        ICertificadoDigitalProvider certificados,
+        ISunatProvider sunat,
+        IAuditoriaService auditoria,
+        IOptions<FacturacionSettings> settings,
+        ILogger<EmisionElectronicaService> logger)
+    {
+        _context = context;
+        _almacenamiento = almacenamiento;
+        _certificados = certificados;
+        _sunat = sunat;
+        _auditoria = auditoria;
+        _settings = settings.Value;
+        _logger = logger;
+    }
+
+    public async Task<ServiceResult<ResultadoEmision>> GenerarYFirmarAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
+    {
+        var comprobante = await _context.Comprobantes
+            .Include(c => c.Venta).ThenInclude(v => v.Cliente)
+            .Include(c => c.Venta).ThenInclude(v => v.Detalles).ThenInclude(d => d.Producto)
+            .Include(c => c.Venta).ThenInclude(v => v.Detalles).ThenInclude(d => d.Servicio)
+            .FirstOrDefaultAsync(c => c.Id == comprobanteId && c.Activo, ct);
+
+        if (comprobante is null)
+        {
+            return ServiceResult<ResultadoEmision>.NotFound();
+        }
+
+        if (comprobante.Estado == "Anulado")
+        {
+            return ServiceResult<ResultadoEmision>.Invalid("El comprobante está anulado.");
+        }
+
+        if (!EstadosQuePermitenFirmar.Contains(comprobante.EstadoSunat))
+        {
+            return ServiceResult<ResultadoEmision>.Invalid(
+                $"El comprobante ya está en estado {comprobante.EstadoSunat} ante SUNAT y no se vuelve a firmar.");
+        }
+
+        var emisor = await _context.EmisoresElectronicos.FirstOrDefaultAsync(e => e.Activo, ct);
+        if (emisor is null)
+        {
+            return ServiceResult<ResultadoEmision>.Invalid("Falta configurar el emisor electrónico (RUC, dirección y certificado).");
+        }
+
+        var mapeo = MapeadorDocumentoElectronico.Mapear(
+            comprobante, emisor,
+            await DescripcionesOrigenAsync(comprobante.Venta, ct),
+            await SeriesPorLineaAsync(comprobante.Venta, ct));
+
+        if (!mapeo.EsValido)
+        {
+            return ServiceResult<ResultadoEmision>.Invalid(string.Join(" ", mapeo.Errores));
+        }
+
+        var documento = mapeo.Documento!;
+        XmlFirmado firmado;
+        try
+        {
+            using var certificado = _certificados.Obtener(emisor);
+            firmado = FirmadorXml.Firmar(GeneradorUbl.GenerarInvoice(documento), certificado, _settings.AlgoritmoFirma);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ServiceResult<ResultadoEmision>.Invalid(ex.Message);
+        }
+
+        var nombre = PaqueteSunat.NombreArchivo(documento);
+        var carpeta = $"{documento.Emisor.Ruc}/{documento.FechaEmision:yyyy}/{documento.FechaEmision:MM}";
+        var archivo = await _almacenamiento.GuardarAsync($"{carpeta}/{nombre}.xml", firmado.Contenido, ct);
+
+        // El receptor queda congelado como salió en el XML firmado.
+        comprobante.Moneda = documento.Moneda;
+        comprobante.ReceptorTipoDocumento = documento.Receptor.TipoDocumento;
+        comprobante.ReceptorNumeroDocumento = documento.Receptor.NumeroDocumento;
+        comprobante.ReceptorRazonSocial = documento.Receptor.RazonSocial;
+        comprobante.ReceptorDireccion = documento.Receptor.Direccion;
+        comprobante.XmlRutaRelativa = archivo.RutaRelativa;
+        comprobante.XmlHashSha256 = archivo.HashSha256;
+        comprobante.HashFirma = firmado.DigestValue;
+        comprobante.EstadoSunat = EstadoSunat.Firmado;
+        comprobante.SunatCodigoRespuesta = null;
+        comprobante.SunatDescripcionRespuesta = null;
+        comprobante.CdrRutaRelativa = null;
+        comprobante.CdrHashSha256 = null;
+        comprobante.FechaModificacion = DateTime.UtcNow;
+        if (usuarioId.HasValue) comprobante.ModificadoPorId = usuarioId;
+
+        _auditoria.EncolarEventoEnTransaccion(usuarioId, EventoAuditoriaTipo.Modificacion, "Comprobante", comprobante.Id.ToString(), new
+        {
+            Accion = "FirmarComprobanteElectronico",
+            Numeracion = documento.Numeracion,
+            Archivo = archivo.RutaRelativa,
+            archivo.HashSha256,
+            Total = documento.Totales.ImporteTotal
+        });
+        await _context.SaveChangesAsync(ct);
+
+        return ServiceResult<ResultadoEmision>.Success(new ResultadoEmision(
+            comprobante.Id, nombre, comprobante.EstadoSunat, comprobante.HashFirma, null, null, []));
+    }
+
+    public async Task<ServiceResult<ResultadoEmision>> EnviarFacturaAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
+    {
+        var comprobante = await _context.Comprobantes
+            .Include(c => c.Venta)
+            .FirstOrDefaultAsync(c => c.Id == comprobanteId && c.Activo, ct);
+
+        if (comprobante is null)
+        {
+            return ServiceResult<ResultadoEmision>.NotFound();
+        }
+
+        if (!string.Equals(comprobante.Tipo, nameof(TipoComprobante.Factura), StringComparison.OrdinalIgnoreCase))
+        {
+            return ServiceResult<ResultadoEmision>.Invalid(
+                "Solo las facturas se envían una por una; las boletas van en el Resumen Diario.");
+        }
+
+        if (!EstadosQuePermitenEnviar.Contains(comprobante.EstadoSunat) || string.IsNullOrEmpty(comprobante.XmlRutaRelativa))
+        {
+            return ServiceResult<ResultadoEmision>.Invalid(
+                $"La factura está en estado {comprobante.EstadoSunat}: solo se envía una factura firmada que SUNAT no haya aceptado.");
+        }
+
+        var xml = await _almacenamiento.LeerAsync(comprobante.XmlRutaRelativa, ct);
+        if (xml is null)
+        {
+            return ServiceResult<ResultadoEmision>.Invalid("No se encontró el XML firmado en el servidor; vuelve a firmarlo.");
+        }
+
+        if (!string.Equals(AlmacenamientoComprobantesLocal.Sha256(xml), comprobante.XmlHashSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            return ServiceResult<ResultadoEmision>.Invalid("El XML firmado cambió en el servidor desde que se firmó; vuelve a firmarlo.");
+        }
+
+        var nombre = Path.GetFileNameWithoutExtension(comprobante.XmlRutaRelativa);
+        var zip = PaqueteSunat.Comprimir(nombre, xml);
+
+        RespuestaSunat respuesta;
+        try
+        {
+            respuesta = await _sunat.EnviarComprobanteAsync($"{nombre}.zip", zip, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Resultado incierto: puede que SUNAT lo haya recibido. Reintentar es seguro (1033).
+            _logger.LogWarning(ex, "Sin respuesta de SUNAT ({Modo}) al enviar {Archivo}", _sunat.Modo, nombre);
+            comprobante.SunatDescripcionRespuesta = "Sin respuesta de SUNAT; se puede reintentar.";
+            comprobante.FechaModificacion = DateTime.UtcNow;
+            await _context.SaveChangesAsync(ct);
+            return ServiceResult<ResultadoEmision>.Invalid(
+                "No hubo respuesta de SUNAT. Se puede reintentar: SUNAT no registra dos veces el mismo comprobante.");
+        }
+
+        var resultado = InterpretacionRespuestaSunat.Interpretar(respuesta);
+        comprobante.SunatCodigoRespuesta = Recortar(respuesta.Codigo, 10);
+        comprobante.SunatDescripcionRespuesta = Recortar(
+            respuesta.Codigo == InterpretacionRespuestaSunat.CodigoYaRegistrado
+                ? $"Registrado previamente en SUNAT (1033): {respuesta.Descripcion}"
+                : respuesta.Descripcion,
+            1000);
+        comprobante.FechaModificacion = DateTime.UtcNow;
+        if (usuarioId.HasValue) comprobante.ModificadoPorId = usuarioId;
+
+        var estado = InterpretacionRespuestaSunat.Estado(resultado);
+        if (estado is null || resultado == ResultadoSunat.EnProceso)
+        {
+            // Excepción: SUNAT no lo procesó y el número sigue libre; queda firmado para corregir o reintentar.
+            await _context.SaveChangesAsync(ct);
+            return ServiceResult<ResultadoEmision>.Invalid(
+                $"SUNAT no procesó la factura ({respuesta.Codigo}): {respuesta.Descripcion}");
+        }
+
+        if (respuesta.CdrZip is not null)
+        {
+            var carpeta = Path.GetDirectoryName(comprobante.XmlRutaRelativa)!.Replace('\\', '/');
+            var cdr = await _almacenamiento.GuardarAsync($"{carpeta}/R-{nombre}.zip", respuesta.CdrZip, ct);
+            comprobante.CdrRutaRelativa = cdr.RutaRelativa;
+            comprobante.CdrHashSha256 = cdr.HashSha256;
+        }
+
+        comprobante.EstadoSunat = estado.Value;
+
+        // D9: lo que SUNAT aceptó queda declarado.
+        if (InterpretacionRespuestaSunat.EsAceptado(resultado) && !comprobante.Venta.Declarada)
+        {
+            comprobante.Venta.Declarada = true;
+            comprobante.Venta.FechaModificacion = DateTime.UtcNow;
+            _auditoria.EncolarEventoEnTransaccion(usuarioId, EventoAuditoriaTipo.Modificacion, "Venta", comprobante.VentaId.ToString(), new
+            {
+                VentaId = comprobante.VentaId,
+                Campo = "Declarada",
+                ValorAnterior = false,
+                ValorNuevo = true,
+                Origen = "SUNAT",
+                ComprobanteId = comprobante.Id
+            });
+        }
+
+        _auditoria.EncolarEventoEnTransaccion(usuarioId, EventoAuditoriaTipo.Modificacion, "Comprobante", comprobante.Id.ToString(), new
+        {
+            Accion = "EnviarComprobanteSunat",
+            Modo = _sunat.Modo,
+            Archivo = nombre,
+            respuesta.Codigo,
+            Estado = comprobante.EstadoSunat.ToString(),
+            respuesta.Observaciones
+        });
+        await _context.SaveChangesAsync(ct);
+
+        return ServiceResult<ResultadoEmision>.Success(new ResultadoEmision(
+            comprobante.Id, nombre, comprobante.EstadoSunat, comprobante.HashFirma,
+            comprobante.SunatCodigoRespuesta, comprobante.SunatDescripcionRespuesta, respuesta.Observaciones));
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, string>> DescripcionesOrigenAsync(Venta venta, CancellationToken ct)
+    {
+        var ids = venta.Detalles
+            .Where(d => d.Activo && d.DetalleServicioOrigenId.HasValue)
+            .Select(d => d.DetalleServicioOrigenId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, string>();
+        }
+
+        return await _context.DetallesServicio
+            .Where(d => ids.Contains(d.Id))
+            .ToDictionaryAsync(d => d.Id, d => d.Descripcion, ct);
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, IReadOnlyList<string>>> SeriesPorLineaAsync(Venta venta, CancellationToken ct)
+    {
+        var lineas = venta.Detalles
+            .Where(d => d.Activo && d.UnidadesInventarioIds.Count > 0)
+            .ToList();
+
+        if (lineas.Count == 0)
+        {
+            return new Dictionary<Guid, IReadOnlyList<string>>();
+        }
+
+        var ids = lineas.SelectMany(d => d.UnidadesInventarioIds).Distinct().ToList();
+        var series = await _context.UnidadesInventario
+            .Where(u => ids.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.NumeroSerieVIN, ct);
+
+        return lineas.ToDictionary(
+            d => d.Id,
+            d => (IReadOnlyList<string>)d.UnidadesInventarioIds
+                .Where(series.ContainsKey)
+                .Select(id => series[id])
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .ToList());
+    }
+
+    private static string? Recortar(string? texto, int largo) =>
+        texto is null || texto.Length <= largo ? texto : texto[..largo];
+}

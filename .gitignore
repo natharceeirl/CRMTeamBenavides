@@ -13,3 +13,8 @@ docs/capturas-modulos
 despliegue/.env
 despliegue/migraciones/
 despliegue/respaldos/
+# Facturación electrónica local: XML firmados, CDR y certificados (.pfx) de prueba
+src/CRMTeamBenavides.Api/comprobantes-electronicos/
+src/CRMTeamBenavides.Api/certificados/
+*.pfx
+*.p12
