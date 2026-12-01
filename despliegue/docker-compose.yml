@@ -67,9 +67,6 @@ services:
       Facturacion__CertificadoPassword: ${FACTURACION_CERTIFICADO_PASSWORD:-}
       Facturacion__ClaveSol: ${FACTURACION_CLAVE_SOL:-}
       Facturacion__AlgoritmoFirma: ${FACTURACION_ALGORITMO_FIRMA:-Sha256}
-      # Emisión automática al registrar facturas y boletas, con Resumen Diario cada hora.
-      # Apagada hasta el Go Live.
-      Facturacion__EmisionAutomatica: ${FACTURACION_EMISION_AUTOMATICA:-false}
       # Yamaha v3: integración de servicios de datos (Ventas, Stock, Servicio Técnico).
       # Permanece en "false" por defecto hasta tener credenciales y autorización para enviar.
       YamahaApi__Enabled: ${YAMAHA_ENABLED:-false}
