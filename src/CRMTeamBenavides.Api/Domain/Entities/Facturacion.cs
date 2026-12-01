@@ -110,7 +110,9 @@ public enum OperacionSunat
     /// <summary>Consulta de ticket vía <c>getStatus</c> (boletas o baja).</summary>
     ConsultarTicket = 2,
     /// <summary>Comunicación de baja vía <c>sendSummary</c> (devuelve ticket).</summary>
-    ComunicacionBaja = 3
+    ComunicacionBaja = 3,
+    /// <summary>CDR de un comprobante que SUNAT dio por registrado (1033) sin devolverlo (<c>getStatusCdr</c>, solo producción).</summary>
+    ConsultarCdr = 4
 }
 
 /// <summary>Estado de un registro de la cola de envío a SUNAT.</summary>
@@ -121,7 +123,9 @@ public enum EstadoOutboxComprobante
     Enviado = 2,
     Fallido = 3,
     /// <summary>Resultado incierto tras contactar a SUNAT; se consulta antes de reintentar.</summary>
-    Indeterminado = 4
+    Indeterminado = 4,
+    /// <summary>El comprobante se anuló antes de enviarse: el trabajo ya no se hace.</summary>
+    Cancelado = 5
 }
 
 /// <summary>
@@ -135,6 +139,10 @@ public class OutboxComprobante : BaseEntity
     /// <summary>Comprobante asociado. Nulo en operaciones de lote (Resumen Diario, baja).</summary>
     public Guid? ComprobanteId { get; set; }
     public Comprobante? Comprobante { get; set; }
+
+    /// <summary>Resumen Diario asociado, en el envío del resumen y la consulta de su ticket.</summary>
+    public Guid? ResumenDiarioId { get; set; }
+    public ResumenDiario? ResumenDiario { get; set; }
 
     public OperacionSunat Operacion { get; set; }
 
@@ -163,4 +171,71 @@ public class OutboxComprobante : BaseEntity
 
     /// <summary>Bitácora JSON sanitizada con el resultado de cada intento de despacho.</summary>
     public string? HistorialIntentosJson { get; set; }
+}
+
+/// <summary>Qué hace una línea del Resumen Diario con su boleta (catálogo 19 de SUNAT).</summary>
+public enum CondicionResumen
+{
+    Adicionar = 1,
+    Modificar = 2,
+    Anular = 3
+}
+
+/// <summary>
+/// Resumen Diario de boletas (<c>RC-AAAAMMDD-n</c>): agrupa hasta 500 boletas de una misma
+/// fecha de emisión y se envía con <c>sendSummary</c>. SUNAT responde un ticket y el CDR,
+/// que vale para todas sus boletas, llega al consultarlo con <c>getStatus</c>.
+/// </summary>
+public class ResumenDiario : BaseEntity
+{
+    /// <summary>RC-AAAAMMDD-n, con la fecha en que se genera el resumen.</summary>
+    public string Identificador { get; set; } = string.Empty;
+
+    /// <summary>Día (hora de Perú) en que se genera el resumen: va en el identificador.</summary>
+    public DateOnly FechaGeneracion { get; set; }
+
+    /// <summary>Correlativo del día (la n de RC-AAAAMMDD-n).</summary>
+    public int Correlativo { get; set; }
+
+    /// <summary>Fecha de emisión de todas las boletas del resumen.</summary>
+    public DateOnly FechaReferencia { get; set; }
+
+    public EstadoSunat Estado { get; set; } = EstadoSunat.Firmado;
+    public int CantidadLineas { get; set; }
+
+    public string? Ticket { get; set; }
+    public string? SunatCodigoRespuesta { get; set; }
+    public string? SunatDescripcionRespuesta { get; set; }
+
+    public string? XmlRutaRelativa { get; set; }
+    public string? XmlHashSha256 { get; set; }
+    public string? CdrRutaRelativa { get; set; }
+    public string? CdrHashSha256 { get; set; }
+
+    public ICollection<ResumenDiarioDetalle> Detalles { get; set; } = new List<ResumenDiarioDetalle>();
+}
+
+/// <summary>Una boleta dentro de un Resumen Diario. Una boleta puede estar en varios (agregarla y luego anularla).</summary>
+public class ResumenDiarioDetalle : BaseEntity
+{
+    public Guid ResumenDiarioId { get; set; }
+    public ResumenDiario ResumenDiario { get; set; } = null!;
+
+    public Guid ComprobanteId { get; set; }
+    public Comprobante Comprobante { get; set; } = null!;
+
+    public int Linea { get; set; }
+    public CondicionResumen Condicion { get; set; } = CondicionResumen.Adicionar;
+}
+
+/// <summary>
+/// Contador por día para los identificadores RC-AAAAMMDD-n (y RA- de las bajas). Se reserva
+/// con bloqueo de fila, nunca con MAX()+1.
+/// </summary>
+public class CorrelativoDiario : BaseEntity
+{
+    /// <summary>RC (Resumen Diario) o RA (comunicación de baja).</summary>
+    public string Tipo { get; set; } = string.Empty;
+    public DateOnly Fecha { get; set; }
+    public int Ultimo { get; set; }
 }

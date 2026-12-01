@@ -2,6 +2,7 @@ using System.Security.Claims;
 using CRMTeamBenavides.Api.Configuration.Autorizacion;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Api.Services.Facturacion;
+using CRMTeamBenavides.Data;
 
 namespace CRMTeamBenavides.Api.Features.Facturacion;
 
@@ -29,6 +30,12 @@ public static class FacturacionEndpoints
         })
         .RequireAuthorization(PermisosDefinidos.ConfiguracionEditar)
         .WithName("EmitirComprobanteElectronico");
+
+        app.MapGet("/api/facturacion/pendientes", async (ApplicationDbContext context, CancellationToken ct) =>
+                Results.Ok(await SeguimientoFacturacion.ListarAsync(context, ct)))
+            .WithTags("Facturación electrónica")
+            .RequireAuthorization(PermisosDefinidos.ConfiguracionEditar)
+            .WithName("ListarPendientesSunat");
     }
 
     private static Guid? UsuarioId(ClaimsPrincipal usuario)

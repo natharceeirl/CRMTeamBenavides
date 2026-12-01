@@ -43,6 +43,15 @@ public interface ISunatProvider
 
     /// <summary><c>getStatus</c>: estado de un ticket. Código 98 = todavía en proceso.</summary>
     Task<RespuestaSunat> ConsultarTicketAsync(string ticket, CancellationToken ct = default);
+
+    /// <summary>Si existe <see cref="ConsultarCdrAsync"/>: el servicio de consulta de SUNAT no está en Beta.</summary>
+    bool ConsultaCdrDisponible { get; }
+
+    /// <summary>
+    /// <c>getStatusCdr</c>: el CDR de un comprobante ya registrado, para el que respondió 1033 sin
+    /// devolverlo. <paramref name="codigoTipo"/> es el del catálogo 01.
+    /// </summary>
+    Task<RespuestaSunat> ConsultarCdrAsync(string ruc, string codigoTipo, string serie, int numero, CancellationToken ct = default);
 }
 
 public enum ResultadoSunat

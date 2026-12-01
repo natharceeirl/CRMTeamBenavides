@@ -130,7 +130,10 @@ public record ComprobanteResponse(
     string? Observaciones = null,
     Guid? OrdenServicioId = null,
     // Op. gratuitas: lo que valen las líneas gratuitas, con IGV. No se suma al total.
-    decimal SubtotalGratuito = 0m);
+    decimal SubtotalGratuito = 0m,
+    // Facturación electrónica: NoEnviado, Firmado, EnColaEnvio, TicketPendiente, Aceptado…
+    string? EstadoSunat = null,
+    string? SunatDescripcion = null);
 
 public record RegistrarComprobanteRequest(
     string Tipo,

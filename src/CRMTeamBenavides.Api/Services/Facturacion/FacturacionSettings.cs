@@ -33,8 +33,33 @@ public sealed class FacturacionSettings
     /// <summary>billService de producción.</summary>
     public string UrlProduccion { get; set; } = "https://e-factura.sunat.gob.pe/ol-ti-itcpfegem/billService";
 
-    /// <summary>Tiempo máximo de espera de una llamada a SUNAT, en segundos.</summary>
-    public int TimeoutSegundos { get; set; } = 60;
+    /// <summary>
+    /// Tiempo máximo de espera de una llamada a SUNAT, en segundos. SUNAT a veces tarda unos
+    /// 63 s en devolver su propio error (p. ej. «Failed to establish a backside connection»):
+    /// con 75 se guarda ese motivo en vez de «sin respuesta».
+    /// </summary>
+    public int TimeoutSegundos { get; set; } = 75;
+
+    /// <summary>
+    /// Emisión automática: al registrar una factura o boleta de serie electrónica se firma y
+    /// se encola (factura) o queda para el Resumen Diario (boleta). Apagada hasta el Go Live.
+    /// </summary>
+    public bool EmisionAutomatica { get; set; }
+
+    /// <summary>Cada cuántos segundos revisa la cola el proceso de fondo.</summary>
+    public int IntervaloColaSegundos { get; set; } = 10;
+
+    /// <summary>Intentos de envío antes de marcar un trabajo como fallido.</summary>
+    public int MaxIntentosEnvio { get; set; } = 8;
+
+    /// <summary>Consultas de un ticket que sigue «en proceso» antes de darlo por fallido.</summary>
+    public int MaxConsultasTicket { get; set; } = 60;
+
+    /// <summary>Líneas por Resumen Diario: con más boletas se arma RC-AAAAMMDD-2, -3…</summary>
+    public int LineasMaximasResumen { get; set; } = 500;
+
+    /// <summary>Servicio de consulta de CDR (getStatusCdr). Solo existe en producción.</summary>
+    public string UrlConsultaCdr { get; set; } = "https://e-factura.sunat.gob.pe/ol-it-wsconscpegem/billConsultService";
 
     /// <summary>Carpeta del XML firmado y del CDR. En el servidor: <c>/datos/comprobantes</c>.</summary>
     public string RutaArchivos { get; set; } = "comprobantes-electronicos";

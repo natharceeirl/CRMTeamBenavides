@@ -1,0 +1,690 @@
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Xml.Linq;
+using CRMTeamBenavides.Api.Configuration.Autorizacion;
+using CRMTeamBenavides.Api.Features.Ventas;
+using CRMTeamBenavides.Api.Services;
+using CRMTeamBenavides.Api.Services.Facturacion;
+using CRMTeamBenavides.Data;
+using CRMTeamBenavides.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace CRMTeamBenavides.Api.Tests;
+
+/// <summary>
+/// Paso 4: emisión automática al registrar, cola de envío con reintentos, Resumen Diario de
+/// boletas con su ticket, anulación y avisos a Gerencia.
+/// </summary>
+public class ResumenDiarioYColaTests : IDisposable
+{
+    private sealed class SinAuditoria : IAuditoriaService
+    {
+        public Task RegistrarEventoAsync(Guid? usuarioId, string accion, string entidad, string entidadId, object? detalle = null, CancellationToken ct = default) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class CertificadoFijo(byte[] pfx) : ICertificadoDigitalProvider
+    {
+        public X509Certificate2 Obtener(EmisorElectronico emisor) => CertificadoDePrueba.Cargar(pfx);
+    }
+
+    /// <summary>El simulado, con respuestas guionadas para el envío de facturas y los tickets.</summary>
+    private sealed class ProveedorGuionado(SunatProviderMock mock) : ISunatProvider
+    {
+        public Func<string, byte[], Task<RespuestaSunat>>? AlEnviar { get; set; }
+        public Queue<RespuestaSunat> RespuestasTicket { get; } = new();
+        public string Modo => FacturacionSettings.ModoMock;
+        public bool ConsultaCdrDisponible => true;
+
+        public Task<RespuestaSunat> EnviarComprobanteAsync(string nombreZip, byte[] zip, CancellationToken ct = default) =>
+            AlEnviar is null ? mock.EnviarComprobanteAsync(nombreZip, zip, ct) : AlEnviar(nombreZip, zip);
+
+        public Task<RespuestaTicketSunat> EnviarResumenAsync(string nombreZip, byte[] zip, CancellationToken ct = default) =>
+            mock.EnviarResumenAsync(nombreZip, zip, ct);
+
+        public Task<RespuestaSunat> ConsultarTicketAsync(string ticket, CancellationToken ct = default) =>
+            RespuestasTicket.Count > 0 ? Task.FromResult(RespuestasTicket.Dequeue()) : mock.ConsultarTicketAsync(ticket, ct);
+
+        public Task<RespuestaSunat> ConsultarCdrAsync(string ruc, string codigoTipo, string serie, int numero, CancellationToken ct = default) =>
+            mock.ConsultarCdrAsync(ruc, codigoTipo, serie, numero, ct);
+    }
+
+    private static readonly byte[] Pfx = CertificadoDePrueba.Pfx();
+
+    private readonly ApplicationDbContext _context = new(new DbContextOptionsBuilder<ApplicationDbContext>()
+        .UseInMemoryDatabase(Guid.NewGuid().ToString())
+        .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+        .Options);
+
+    private readonly string _carpeta = FacturacionElectronicaTests.CarpetaTemporal();
+    private readonly FacturacionSettings _settings = new() { EmisionAutomatica = true };
+    private readonly ITestOutputHelper _salida;
+    private ISunatProvider _sunat = new SunatProviderMock();
+    private byte[] _pfx = Pfx;
+
+    public ResumenDiarioYColaTests(ITestOutputHelper salida)
+    {
+        _salida = salida;
+    }
+
+    public void Dispose()
+    {
+        _context.Dispose();
+        try { Directory.Delete(_carpeta, recursive: true); }
+        catch (IOException) { /* Un archivo tomado por el antivirus: queda en %TEMP%. */ }
+    }
+
+    // --- Servicios con la misma base, carpeta y proveedor ---
+
+    private IOptions<FacturacionSettings> Opciones => Options.Create(_settings);
+    private AlmacenamientoComprobantesLocal Almacenamiento => new(_carpeta);
+
+    private EmisionElectronicaService Emision() => new(_context, Almacenamiento, new CertificadoFijo(_pfx), _sunat,
+        new SinAuditoria(), Opciones, NullLogger<EmisionElectronicaService>.Instance);
+
+    private ColaComprobantesService Cola() => new(_context, Emision(), _sunat, Almacenamiento, new AvisosFacturacion(_context),
+        new SinAuditoria(), Opciones, NullLogger<ColaComprobantesService>.Instance);
+
+    private ResumenDiarioService Resumenes() => new(_context, Almacenamiento, new CertificadoFijo(_pfx), new AvisosFacturacion(_context),
+        Opciones, NullLogger<ResumenDiarioService>.Instance);
+
+    private VentaService Ventas() => new(_context, new SinAuditoria(),
+        new RegistroComprobanteElectronico(_context, Emision(), Cola(), Opciones));
+
+    // --- Registro con emisión automática ---
+
+    [Fact]
+    public async Task Registrar_Factura_SeFirmaYEntraALaCola()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal("EnColaEnvio", resultado.Data!.EstadoSunat);
+        var comprobante = await _context.Comprobantes.SingleAsync();
+        Assert.Equal("F001", comprobante.Serie);
+        Assert.Equal("000001", comprobante.Numero);
+        Assert.NotNull(comprobante.XmlRutaRelativa);
+        var trabajo = await _context.OutboxComprobantes.SingleAsync();
+        Assert.Equal(OperacionSunat.EnviarFactura, trabajo.Operacion);
+        Assert.Equal(EstadoOutboxComprobante.Pendiente, trabajo.Estado);
+    }
+
+    [Fact]
+    public async Task Registrar_Boleta_QuedaFirmadaParaElResumen()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteDni());
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Boleta"));
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal("Firmado", resultado.Data!.EstadoSunat);
+        Assert.Empty(_context.OutboxComprobantes);
+    }
+
+    [Fact]
+    public async Task Registrar_LoQueSunatRechazaria_NoSeRegistra()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteDni());
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+
+        Assert.False(resultado.IsSuccess);
+        Assert.Contains("RUC", resultado.Error);
+        Assert.Empty(_context.Comprobantes);
+        Assert.Empty(_context.SeriesComprobante);
+    }
+
+    [Fact]
+    public async Task Registrar_SinEmisorConfigurado_NoSeRegistra()
+    {
+        var venta = await AgregarVentaAsync(ClienteRuc());
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+
+        Assert.False(resultado.IsSuccess);
+        Assert.Contains("emisor", resultado.Error);
+    }
+
+    [Fact]
+    public async Task Registrar_NumeroAManoSoloEnSeriesDePapel()
+    {
+        await AgregarEmisorAsync();
+        var ventas = Ventas();
+
+        var manualElectronica = await ventas.RegistrarComprobanteAsync(
+            (await AgregarVentaAsync(ClienteRuc())).Id, new RegistrarComprobanteRequest("Factura", Serie: "F001", Numero: "50"));
+        var papelSinNumero = await ventas.RegistrarComprobanteAsync(
+            (await AgregarVentaAsync(ClienteRuc())).Id, new RegistrarComprobanteRequest("Factura", Serie: "0001"));
+        var papelConNumero = await ventas.RegistrarComprobanteAsync(
+            (await AgregarVentaAsync(ClienteRuc())).Id, new RegistrarComprobanteRequest("Factura", Serie: "0001", Numero: "123"));
+
+        Assert.False(manualElectronica.IsSuccess);
+        Assert.Contains("lo pone el sistema", manualElectronica.Error);
+        Assert.False(papelSinNumero.IsSuccess);
+        Assert.Contains("talonario", papelSinNumero.Error);
+        Assert.True(papelConNumero.IsSuccess, papelConNumero.Error);
+        Assert.Equal("NoEnviado", papelConNumero.Data!.EstadoSunat);
+        Assert.Empty(_context.OutboxComprobantes);
+    }
+
+    [Fact]
+    public async Task Registrar_ConLaEmisionApagada_SigueComoAntes()
+    {
+        _settings.EmisionAutomatica = false;
+        var venta = await AgregarVentaAsync(ClienteDni());
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal("NoEnviado", resultado.Data!.EstadoSunat);
+        Assert.Empty(_context.OutboxComprobantes);
+    }
+
+    // --- Cola de envío ---
+
+    [Fact]
+    public async Task Cola_FacturaAceptada_GuardaElCdrYDeclaraLaVenta()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+
+        var procesados = await Cola().ProcesarLoteAsync();
+
+        Assert.Equal(1, procesados);
+        var comprobante = await _context.Comprobantes.Include(c => c.Venta).SingleAsync();
+        Assert.Equal(EstadoSunat.Aceptado, comprobante.EstadoSunat);
+        Assert.NotNull(comprobante.CdrRutaRelativa);
+        Assert.True(comprobante.Venta.Declarada);
+        Assert.Equal(EstadoOutboxComprobante.Enviado, (await _context.OutboxComprobantes.SingleAsync()).Estado);
+        Assert.Equal(0, await Cola().ProcesarLoteAsync());
+    }
+
+    [Fact]
+    public async Task Cola_SinRespuesta_ReintentaConEsperaCreciente_YAlAgotarseAvisaAGerencia()
+    {
+        _settings.MaxIntentosEnvio = 2;
+        await AgregarEmisorAsync();
+        var gerencia = await AgregarGerenciaAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+        _sunat = new ProveedorGuionado(new SunatProviderMock()) { AlEnviar = (_, _) => throw new TaskCanceledException("timeout") };
+
+        await Cola().ProcesarLoteAsync();
+        var trabajo = await _context.OutboxComprobantes.SingleAsync();
+        Assert.Equal(EstadoOutboxComprobante.Pendiente, trabajo.Estado);
+        Assert.Equal(1, trabajo.Intentos);
+        Assert.InRange(trabajo.ProximoIntentoUtc!.Value, DateTime.UtcNow.AddSeconds(50), DateTime.UtcNow.AddSeconds(70));
+
+        trabajo.ProximoIntentoUtc = DateTime.UtcNow.AddSeconds(-1);
+        await _context.SaveChangesAsync();
+        await Cola().ProcesarLoteAsync();
+
+        Assert.Equal(EstadoOutboxComprobante.Fallido, trabajo.Estado);
+        Assert.Equal(EstadoSunat.EnColaEnvio, (await _context.Comprobantes.SingleAsync()).EstadoSunat);
+        var aviso = await _context.Notificaciones.SingleAsync();
+        Assert.Equal(gerencia, aviso.UsuarioId);
+        Assert.Equal(TipoNotificacion.ComprobanteSunat, aviso.Tipo);
+    }
+
+    [Fact]
+    public async Task Cola_FacturaRechazada_AvisaAGerencia()
+    {
+        await AgregarEmisorAsync();
+        await AgregarGerenciaAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+        _sunat = new ProveedorGuionado(new SunatProviderMock())
+        {
+            AlEnviar = (_, _) => Task.FromResult(RespuestaSunat.DesdeCdr(CdrZip("2017", "El numero de documento de identidad del receptor debe ser RUC")))
+        };
+
+        await Cola().ProcesarLoteAsync();
+
+        Assert.Equal(EstadoSunat.Rechazado, (await _context.Comprobantes.SingleAsync()).EstadoSunat);
+        Assert.Equal(EstadoOutboxComprobante.Enviado, (await _context.OutboxComprobantes.SingleAsync()).Estado);
+        Assert.Contains("rechazada", (await _context.Notificaciones.SingleAsync()).Titulo);
+    }
+
+    [Fact]
+    public async Task Cola_1033SinCdr_RecuperaElCdrConGetStatusCdr()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+        await Cola().ProcesarLoteAsync();
+
+        // SUNAT lo aceptó pero se perdió la respuesta: el reintento recibe 1033 y no trae CDR.
+        var comprobante = await _context.Comprobantes.SingleAsync();
+        comprobante.EstadoSunat = EstadoSunat.EnColaEnvio;
+        comprobante.CdrRutaRelativa = null;
+        await Cola().EncolarFacturaAsync(comprobante.Id);
+        await _context.SaveChangesAsync();
+
+        await Cola().ProcesarLoteAsync();
+        Assert.Equal(EstadoSunat.Aceptado, comprobante.EstadoSunat);
+        Assert.Equal(InterpretacionRespuestaSunat.CodigoYaRegistrado, comprobante.SunatCodigoRespuesta);
+        Assert.Null(comprobante.CdrRutaRelativa);
+        Assert.Contains(_context.OutboxComprobantes, o => o.Operacion == OperacionSunat.ConsultarCdr);
+
+        await Cola().ProcesarLoteAsync();
+        Assert.NotNull(comprobante.CdrRutaRelativa);
+    }
+
+    [Fact]
+    public async Task Cola_RespuestaPerdida_AntesDeDarlaPorPerdidaPreguntaSiSunatLaTiene()
+    {
+        _settings.MaxIntentosEnvio = 1;
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+
+        // SUNAT la recibe y la acepta, pero la respuesta no llega.
+        var mock = new SunatProviderMock();
+        _sunat = new ProveedorGuionado(mock)
+        {
+            AlEnviar = async (nombre, zip) =>
+            {
+                await mock.EnviarComprobanteAsync(nombre, zip);
+                throw new TaskCanceledException("timeout");
+            }
+        };
+
+        await Cola().ProcesarLoteAsync();
+        Assert.Contains(_context.OutboxComprobantes, o => o.Operacion == OperacionSunat.EnviarFactura && o.Estado == EstadoOutboxComprobante.Fallido);
+        Assert.Contains(_context.OutboxComprobantes, o => o.Operacion == OperacionSunat.ConsultarCdr && o.Estado == EstadoOutboxComprobante.Pendiente);
+
+        await Cola().ProcesarLoteAsync();
+
+        var factura = await _context.Comprobantes.Include(c => c.Venta).SingleAsync();
+        Assert.Equal(EstadoSunat.Aceptado, factura.EstadoSunat);
+        Assert.NotNull(factura.CdrRutaRelativa);
+        Assert.True(factura.Venta.Declarada);
+    }
+
+    [Fact]
+    public void Espera_EsCrecienteHasta32Minutos()
+    {
+        var esperas = Enumerable.Range(1, 8).Select(i => (int)ColaComprobantesService.Espera(i).TotalMinutes);
+        Assert.Equal(new[] { 1, 2, 4, 8, 16, 32, 32, 32 }, esperas);
+    }
+
+    // --- Resumen Diario ---
+
+    [Fact]
+    public async Task Resumen_AgrupaLasBoletasEnLotesDelMaximo()
+    {
+        _settings.LineasMaximasResumen = 2;
+        await AgregarEmisorAsync();
+        for (var i = 0; i < 3; i++)
+        {
+            var venta = await AgregarVentaAsync(ClienteDni());
+            Assert.True((await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Boleta"))).IsSuccess);
+        }
+
+        var resumenes = await Resumenes().ArmarPendientesAsync();
+
+        var hoy = HoraPeru.Hoy();
+        Assert.Equal(new[] { $"RC-{hoy:yyyyMMdd}-1", $"RC-{hoy:yyyyMMdd}-2" }, resumenes.Select(r => r.Identificador));
+        Assert.Equal(new[] { 2, 1 }, resumenes.Select(r => r.CantidadLineas));
+        Assert.All(_context.Comprobantes, c => Assert.Equal(EstadoSunat.EnColaEnvio, c.EstadoSunat));
+        Assert.Equal(2, _context.OutboxComprobantes.Count(o => o.Operacion == OperacionSunat.EnviarResumenBoletas));
+
+        var xml = File.ReadAllBytes(Path.Combine(_carpeta, resumenes[0].XmlRutaRelativa!));
+        Assert.True(FirmadorXml.VerificarFirma(xml));
+        Assert.Empty(await Resumenes().ArmarPendientesAsync());
+    }
+
+    [Fact]
+    public async Task Resumen_SeEnviaSeConsultaElTicketYAceptaSusBoletas()
+    {
+        await AgregarEmisorAsync();
+        var proveedor = new ProveedorGuionado(new SunatProviderMock());
+        _sunat = proveedor;
+        for (var i = 0; i < 2; i++)
+        {
+            var venta = await AgregarVentaAsync(ClienteDni());
+            await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Boleta"));
+        }
+        var resumen = (await Resumenes().ArmarPendientesAsync()).Single();
+
+        await Cola().ProcesarLoteAsync();
+        Assert.Equal(EstadoSunat.TicketPendiente, resumen.Estado);
+        Assert.NotNull(resumen.Ticket);
+        Assert.All(_context.Comprobantes, c => Assert.Equal(EstadoSunat.TicketPendiente, c.EstadoSunat));
+
+        // Primero «en proceso» (98): se vuelve a consultar al minuto.
+        proveedor.RespuestasTicket.Enqueue(RespuestaSunat.Excepcion("98", "En proceso"));
+        await AdelantarTicketAsync();
+        await Cola().ProcesarLoteAsync();
+        var ticket = await _context.OutboxComprobantes.SingleAsync(o => o.Operacion == OperacionSunat.ConsultarTicket);
+        Assert.Equal(EstadoOutboxComprobante.Pendiente, ticket.Estado);
+        Assert.Equal(EstadoSunat.TicketPendiente, resumen.Estado);
+
+        await AdelantarTicketAsync();
+        await Cola().ProcesarLoteAsync();
+
+        Assert.Equal(EstadoSunat.Aceptado, resumen.Estado);
+        Assert.NotNull(resumen.CdrRutaRelativa);
+        var boletas = await _context.Comprobantes.Include(c => c.Venta).ToListAsync();
+        Assert.All(boletas, b =>
+        {
+            Assert.Equal(EstadoSunat.Aceptado, b.EstadoSunat);
+            Assert.Equal(resumen.CdrRutaRelativa, b.CdrRutaRelativa);
+            Assert.True(b.Venta.Declarada);
+        });
+    }
+
+    [Fact]
+    public async Task Resumen_Rechazado_SusBoletasVuelvenAlSiguienteSoloAlReemitirlas()
+    {
+        await AgregarEmisorAsync();
+        await AgregarGerenciaAsync();
+        var proveedor = new ProveedorGuionado(new SunatProviderMock());
+        _sunat = proveedor;
+        var venta = await AgregarVentaAsync(ClienteDni());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Boleta"));
+        var primero = (await Resumenes().ArmarPendientesAsync()).Single();
+        await Cola().ProcesarLoteAsync();
+
+        proveedor.RespuestasTicket.Enqueue(RespuestaSunat.DesdeCdr(CdrZip("2072", "El dato ingresado en ReferenceDate no es válido")));
+        await AdelantarTicketAsync();
+        await Cola().ProcesarLoteAsync();
+
+        var boleta = await _context.Comprobantes.SingleAsync();
+        Assert.Equal(EstadoSunat.Rechazado, primero.Estado);
+        Assert.Equal(EstadoSunat.Rechazado, boleta.EstadoSunat);
+        Assert.Contains("rechazado", (await _context.Notificaciones.SingleAsync()).Titulo);
+        Assert.Empty(await Resumenes().ArmarPendientesAsync());
+
+        // Corregida y reemitida, entra al siguiente resumen con el mismo número.
+        var reemision = await Emision().EmitirAsync(boleta.Id);
+        Assert.True(reemision.IsSuccess, reemision.Error);
+        Assert.Equal(EstadoSunat.Firmado, boleta.EstadoSunat);
+        var segundo = (await Resumenes().ArmarPendientesAsync()).Single();
+        Assert.EndsWith("-2", segundo.Identificador);
+        Assert.Equal("000001", boleta.Numero);
+    }
+
+    [Fact]
+    public void Resumen_XmlConLosImportesDeCadaBoleta()
+    {
+        using var certificado = CertificadoDePrueba.Crear();
+        var boleta = new DocumentoElectronico
+        {
+            Tipo = TipoComprobante.Boleta,
+            Serie = "B001",
+            Correlativo = 7,
+            FechaEmision = new DateTime(2026, 11, 30, 10, 0, 0),
+            Moneda = "PEN",
+            Emisor = new EmisorDocumento("20455687765", "TEAM BENAVIDES S.R.L.", null, "CAL. VILLA HERMOZA 128", "040104", "0000"),
+            Receptor = new ReceptorDocumento("1", "40112233", "JUAN PEREZ", null),
+            Lineas =
+            [
+                Linea(1, TipoAfectacionIgv.Gravado, 100m, 18m, 18m),
+                Linea(2, TipoAfectacionIgv.Exonerado, 30m, 0m, 0m),
+                Linea(3, TipoAfectacionIgv.Inafecto, 20m, 0m, 0m),
+                Linea(4, TipoAfectacionIgv.GravadoBonificaciones, 10m, 1.8m, 18m)
+            ]
+        };
+        var xmlBoleta = FirmadorXml.Firmar(GeneradorUbl.GenerarInvoice(boleta), certificado).Contenido;
+
+        var linea = LectorInvoice.LineaResumen(xmlBoleta, CondicionResumen.Adicionar);
+        Assert.Equal(new LineaResumen("03", "B001-7", "1", "40112233", CondicionResumen.Adicionar, "PEN", 168m, 100m, 30m, 20m, 10m, 18m), linea);
+
+        var resumen = GeneradorResumenDiario.Generar(boleta.Emisor, "RC-20261201-1",
+            new DateOnly(2026, 11, 30), new DateOnly(2026, 12, 1), [linea]);
+        var firmado = FirmadorXml.Firmar(resumen, certificado).Contenido;
+        Assert.True(FirmadorXml.VerificarFirma(firmado));
+
+        var xml = XDocument.Load(new MemoryStream(firmado));
+        var cbc = GeneradorUbl.Cbc;
+        var sac = GeneradorResumenDiario.Sac;
+        Assert.Equal("RC-20261201-1", xml.Root!.Element(cbc + "ID")!.Value);
+        Assert.Equal("2026-11-30", xml.Root.Element(cbc + "ReferenceDate")!.Value);
+        Assert.Equal("2026-12-01", xml.Root.Element(cbc + "IssueDate")!.Value);
+        var linea1 = xml.Root.Element(sac + "SummaryDocumentsLine")!;
+        Assert.Equal("1", linea1.Descendants(cbc + "ConditionCode").Single().Value);
+        Assert.Equal("168.00", linea1.Element(sac + "TotalAmount")!.Value);
+        Assert.Equal(new[] { "01:100.00", "02:30.00", "03:20.00", "05:10.00" },
+            linea1.Elements(sac + "BillingPayment").Select(p => $"{p.Element(cbc + "InstructionID")!.Value}:{p.Element(cbc + "PaidAmount")!.Value}"));
+        Assert.Equal("18.00", linea1.Element(GeneradorUbl.Cac + "TaxTotal")!.Element(cbc + "TaxAmount")!.Value);
+    }
+
+    [Theory]
+    [InlineData("2026-12-01 10:05", "2026-12-01 10:59", false)]
+    [InlineData("2026-12-01 10:59", "2026-12-01 11:00", true)]
+    [InlineData("2026-12-01 23:10", "2026-12-01 23:30", true)]
+    [InlineData("2026-12-01 23:30", "2026-12-01 23:59", false)]
+    public void Programador_CadaHoraYAlCierreDeLas2330(string ultima, string ahora, bool toca)
+    {
+        var franja = ProgramadorResumen.Franja(DateTime.Parse(ultima));
+        Assert.Equal(toca, ProgramadorResumen.Toca(franja, DateTime.Parse(ahora)));
+        Assert.True(ProgramadorResumen.Toca(null, DateTime.Parse(ahora)));
+    }
+
+    // --- Anulación ---
+
+    [Fact]
+    public async Task Anular_FacturaQueNoSalio_SaleDeLaCola()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+
+        var resultado = await Ventas().AnularComprobanteAsync(venta.Id);
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal(EstadoOutboxComprobante.Cancelado, (await _context.OutboxComprobantes.SingleAsync()).Estado);
+        Assert.Equal(0, await Cola().ProcesarLoteAsync());
+    }
+
+    [Fact]
+    public async Task Anular_AceptadaOEnResumen_SeBloquea()
+    {
+        await AgregarEmisorAsync();
+        var factura = await AgregarVentaAsync(ClienteRuc());
+        await Ventas().RegistrarComprobanteAsync(factura.Id, new RegistrarComprobanteRequest("Factura"));
+        await Cola().ProcesarLoteAsync();
+        var boleta = await AgregarVentaAsync(ClienteDni());
+        await Ventas().RegistrarComprobanteAsync(boleta.Id, new RegistrarComprobanteRequest("Boleta"));
+        await Resumenes().ArmarPendientesAsync();
+
+        var aceptada = await Ventas().AnularComprobanteAsync(factura.Id);
+        var enResumen = await Ventas().AnularComprobanteAsync(boleta.Id);
+
+        Assert.False(aceptada.IsSuccess);
+        Assert.Contains("nota de crédito", aceptada.Error);
+        Assert.False(enResumen.IsSuccess);
+        Assert.Contains("Resumen Diario", enResumen.Error);
+        Assert.DoesNotContain(_context.Comprobantes, c => c.Estado == "Anulado");
+    }
+
+    // --- Avisos y seguimiento ---
+
+    [Fact]
+    public async Task Aviso_BoletasConDosDiasSinAceptar_UnaVezPorDia()
+    {
+        await AgregarEmisorAsync();
+        await AgregarGerenciaAsync();
+        var venta = await AgregarVentaAsync(ClienteDni());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Boleta"));
+        (await _context.Comprobantes.SingleAsync()).FechaCreacion = DateTime.UtcNow.AddDays(-3);
+        await _context.SaveChangesAsync();
+
+        Assert.Equal(1, await Resumenes().AvisarBoletasAtrasadasAsync());
+        Assert.Equal(1, await Resumenes().AvisarBoletasAtrasadasAsync());
+
+        var aviso = await _context.Notificaciones.SingleAsync();
+        Assert.Contains("1 boleta", aviso.Titulo);
+    }
+
+    [Fact]
+    public async Task Pendientes_MuestraLoQueSunatNoAceptoConElEstadoDeLaCola()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+
+        var pendientes = await SeguimientoFacturacion.ListarAsync(_context);
+
+        var factura = Assert.Single(pendientes.Comprobantes);
+        Assert.Equal("EnColaEnvio", factura.EstadoSunat);
+        Assert.Equal("Pendiente", factura.EstadoCola);
+
+        await Cola().ProcesarLoteAsync();
+        Assert.Empty((await SeguimientoFacturacion.ListarAsync(_context)).Comprobantes);
+    }
+
+    // --- Beta real: solo con SUNAT_BETA=1 ---
+
+    [FactSunatBeta]
+    public async Task Beta_ResumenDiarioDeBoletas_SendSummaryYGetStatus()
+    {
+        _settings.Modo = FacturacionSettings.ModoBeta;
+        await AgregarEmisorAsync("20455687765", "TEAM BENAVIDES S.R.L.",
+            "CAL. VILLA HERMOZA NRO. 128 BAR. CERRITO LOS ALVAREZ, CERRO COLORADO - AREQUIPA - AREQUIPA", "040104");
+        _pfx = ConfiguracionEmisorService.CertificadoAutofirmado("20455687765", "TEAM BENAVIDES S.R.L.", CertificadoDePrueba.Password);
+        _sunat = new SunatProviderSoap(new HttpClient { Timeout = TimeSpan.FromSeconds(20) },
+            new CredencialesSunatEmisor(_context, Opciones), Opciones, NullLogger<SunatProviderSoap>.Instance);
+
+        // Serie propia de la prueba y número único, para no chocar con corridas anteriores.
+        var serie = new SerieComprobante { TipoComprobante = TipoComprobante.Boleta, Serie = "B002", Activo = true,
+            NumeroInicial = (int)((DateTime.UtcNow - new DateTime(2026, 1, 1)).TotalSeconds % 9_000_000) * 10 };
+        _context.SeriesComprobante.Add(serie);
+        await _context.SaveChangesAsync();
+
+        await Ventas().RegistrarComprobanteAsync((await AgregarVentaAsync(ClienteDni())).Id, new RegistrarComprobanteRequest("Boleta", Serie: "B002"));
+        await Ventas().RegistrarComprobanteAsync((await AgregarVentaAsync(ClienteSinDocumento())).Id, new RegistrarComprobanteRequest("Boleta", Serie: "B002"));
+        var resumen = (await Resumenes().ArmarPendientesAsync()).Single();
+
+        await Cola().ProcesarLoteAsync();
+        var envio = await _context.OutboxComprobantes.SingleAsync(o => o.Operacion == OperacionSunat.EnviarResumenBoletas);
+        _salida.WriteLine($"{resumen.Identificador}: ticket {resumen.Ticket} · cola {envio.Estado} {envio.UltimoError} · " +
+            $"{resumen.Estado} [{resumen.SunatCodigoRespuesta}] {resumen.SunatDescripcionRespuesta}");
+        Assert.NotNull(resumen.Ticket);
+
+        for (var i = 0; i < 8 && resumen.Estado == EstadoSunat.TicketPendiente; i++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            await AdelantarTicketAsync();
+            var inicio = DateTime.UtcNow;
+            await Cola().ProcesarLoteAsync();
+            var consulta = await _context.OutboxComprobantes.SingleAsync(o => o.Operacion == OperacionSunat.ConsultarTicket);
+            _salida.WriteLine($"Consulta {i + 1} ({(DateTime.UtcNow - inicio).TotalSeconds:0.0} s): {resumen.Estado} " +
+                $"[{resumen.SunatCodigoRespuesta}] {resumen.SunatDescripcionRespuesta} · cola {consulta.Estado} {consulta.UltimoError}");
+        }
+
+        Assert.Contains(resumen.Estado, new[] { EstadoSunat.Aceptado, EstadoSunat.AceptadoConObservaciones });
+        Assert.All(_context.Comprobantes, c => Assert.Contains(c.EstadoSunat, new[] { EstadoSunat.Aceptado, EstadoSunat.AceptadoConObservaciones }));
+    }
+
+    // --- Datos ---
+
+    private async Task AdelantarTicketAsync()
+    {
+        foreach (var trabajo in _context.OutboxComprobantes.Where(o => o.Operacion == OperacionSunat.ConsultarTicket && o.Estado == EstadoOutboxComprobante.Pendiente))
+        {
+            trabajo.ProximoIntentoUtc = DateTime.UtcNow.AddSeconds(-1);
+        }
+        await _context.SaveChangesAsync();
+    }
+
+    private static byte[] CdrZip(string codigo, string descripcion) =>
+        PaqueteSunat.Comprimir("R-20123456789-01-F001-1", Encoding.UTF8.GetBytes($"""
+            <ar:ApplicationResponse xmlns:ar="urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2"
+                xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+                xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+              <cac:DocumentResponse>
+                <cac:Response><cbc:ResponseCode>{codigo}</cbc:ResponseCode><cbc:Description>{descripcion}</cbc:Description></cac:Response>
+              </cac:DocumentResponse>
+            </ar:ApplicationResponse>
+            """));
+
+    private static LineaDocumento Linea(int orden, TipoAfectacionIgv afectacion, decimal valor, decimal igv, decimal porcentaje) => new()
+    {
+        Orden = orden, Descripcion = "ITEM", CodigoUnidad = CatalogosSunat.UnidadBien, Cantidad = 1,
+        Afectacion = afectacion, ValorVenta = valor, Igv = igv, PorcentajeIgv = porcentaje
+    };
+
+    private async Task AgregarEmisorAsync(
+        string ruc = "20123456789", string razonSocial = "TEAM BENAVIDES S.R.L.",
+        string direccion = "AV. EJEMPLO 123, AREQUIPA", string ubigeo = "040101")
+    {
+        _context.EmisoresElectronicos.Add(new EmisorElectronico
+        {
+            Ruc = ruc, RazonSocial = razonSocial, DireccionFiscal = direccion, Ubigeo = ubigeo,
+            CodigoEstablecimiento = "0000", Ambiente = AmbienteSunat.Beta, CertificadoRutaRelativa = "prueba.pfx", Activo = true
+        });
+        await _context.SaveChangesAsync();
+    }
+
+    private async Task<Guid> AgregarGerenciaAsync()
+    {
+        var rol = new Rol { Id = Guid.NewGuid(), Nombre = RolesDefinidos.GerenciaAdmin, Activo = true };
+        var usuario = new Usuario { Id = Guid.NewGuid(), UserName = "gerencia@prueba.pe", Email = "gerencia@prueba.pe", NombreCompleto = "Gerencia", Activo = true };
+        _context.Roles.Add(rol);
+        _context.Users.Add(usuario);
+        _context.UsuarioRoles.Add(new UsuarioRol { UsuarioId = usuario.Id, RolId = rol.Id });
+        await _context.SaveChangesAsync();
+        return usuario.Id;
+    }
+
+    private static Cliente ClienteRuc() => new()
+    {
+        Id = Guid.NewGuid(), TipoDocumento = TipoDocumentoCliente.RUC, NumeroDocumento = "20100066603",
+        RazonSocial = "CLIENTE DE PRUEBA S.A.C.", NombreCompleto = "CLIENTE DE PRUEBA S.A.C.", Activo = true
+    };
+
+    private static Cliente ClienteDni() => new()
+    {
+        Id = Guid.NewGuid(), TipoDocumento = TipoDocumentoCliente.DNI, NumeroDocumento = "40112233", NombreCompleto = "JUAN PEREZ", Activo = true
+    };
+
+    private static Cliente ClienteSinDocumento() => new()
+    {
+        Id = Guid.NewGuid(), NombreCompleto = "Cliente de mostrador", Activo = true
+    };
+
+    /// <summary>Venta confirmada con un repuesto (2 × S/ 50 + IGV) y mano de obra con IGV incluido (S/ 100): S/ 218.</summary>
+    private async Task<Venta> AgregarVentaAsync(Cliente cliente)
+    {
+        var categoria = new CategoriaProducto { Id = Guid.NewGuid(), Nombre = "Lubricantes", Activo = true };
+        var producto = new Producto { Id = Guid.NewGuid(), Categoria = categoria, CategoriaId = categoria.Id, Codigo = $"P-{Guid.NewGuid():N}"[..12], Nombre = "ACEITE YAMALUBE 1L", Activo = true };
+        var venta = new Venta
+        {
+            Id = Guid.NewGuid(), Cliente = cliente, ClienteId = cliente.Id, Estado = EstadoVenta.Confirmada, Fecha = DateTime.UtcNow, Activo = true,
+            Detalles =
+            [
+                new DetalleVenta
+                {
+                    Id = Guid.NewGuid(), Producto = producto, ProductoId = producto.Id, TipoItem = TipoItemServicio.Repuesto,
+                    Cantidad = 2, PrecioUnitario = 50m, TipoAfectacionIgv = TipoAfectacionIgv.Gravado,
+                    SubtotalGravado = 100m, PorcentajeIgvAplicado = 18m, MontoIgv = 18m, Total = 118m, Activo = true
+                },
+                new DetalleVenta
+                {
+                    Id = Guid.NewGuid(), TipoItem = TipoItemServicio.ManoDeObra, Cantidad = 1, PrecioUnitario = 84.75m, PrecioUnitarioConIgv = 100m,
+                    TipoAfectacionIgv = TipoAfectacionIgv.Gravado, SubtotalGravado = 84.75m, PorcentajeIgvAplicado = 18m, MontoIgv = 15.25m, Total = 100m,
+                    FechaCreacion = DateTime.UtcNow.AddSeconds(1), Activo = true
+                }
+            ]
+        };
+        venta.Total = 218m;
+        venta.SubtotalGravado = 184.75m;
+        venta.MontoIgv = 33.25m;
+        _context.Ventas.Add(venta);
+        await _context.SaveChangesAsync();
+        return venta;
+    }
+}

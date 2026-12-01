@@ -9,12 +9,12 @@ Facturador propio que emite directo a SUNAT (cambio de alcance aprobado el 27/11
 | 1 | Hecho | Entidades `EmisorElectronico`, `SerieComprobante` y `OutboxComprobante`; correlativo con bloqueo de fila; migración `AgregarFacturacionElectronica` |
 | 2 | Hecho | XML UBL 2.1 de facturas y boletas, firma XML-DSig con el `.pfx`, ZIP, lectura del CDR y SUNAT simulado (Mock) |
 | 3 | Hecho | Cliente SOAP de SUNAT (Beta y producción), comando `configurar-emisor` y endpoint `POST /api/comprobantes/{id}/emitir` |
-| 4 | Pendiente | Resumen Diario de boletas, cola de envío con reintentos y emisión automática al registrar el comprobante |
+| 4 | Hecho | Emisión automática al registrar, cola de envío con reintentos, Resumen Diario de boletas con su ticket, anulación y avisos; migración `AgregarResumenDiario` |
 | 5 | Pendiente | Notas de crédito y débito, y comunicación de baja |
 | 6 | Pendiente | PDF con QR y pantallas en la web |
 | 7 | Pendiente | Declaración en lote |
 
-Todavía nada emite solo: el registro del comprobante en `VentaService` sigue igual que antes. En el servidor, `Facturacion:Modo` está en `Mock`.
+La emisión automática está apagada (`Facturacion:EmisionAutomatica = false`): mientras siga así, registrar un comprobante funciona igual que antes. En el servidor, `Facturacion:Modo` está en `Mock`.
 
 ## Modos
 
@@ -25,6 +25,45 @@ Todavía nada emite solo: el registro del comprobante en `VentaService` sigue ig
 - `Produccion`: emite de verdad.
 
 El ambiente del emisor (`EmisorElectronico.Ambiente`) tiene que coincidir con el modo. Si no coincide, no se envía nada, para que lo firmado como prueba no llegue a producción ni al revés.
+
+## Emisión automática (Paso 4)
+
+Con `Facturacion:EmisionAutomatica = true` (`FACTURACION_EMISION_AUTOMATICA=true` en el `.env`):
+
+- Solo se envía lo que se emite explícitamente como factura o boleta de **serie electrónica** (4 caracteres que empiezan con F o B). Las órdenes de servicio y las ventas sin comprobante no se envían, no consumen correlativo y quedan sin declarar.
+- **Al registrar**, antes de guardar, se revisa lo que SUNAT rechazaría: factura sin RUC, boleta de más de S/ 700 sin documento, total que no cuadra o emisor sin configurar. Si falla, el comprobante no se registra y el usuario ve el motivo.
+- El número de una serie electrónica lo pone el correlativo. El número escrito a mano queda solo para series de papel o contingencia, que no se envían.
+- **Factura:** se firma y entra a la cola en la misma transacción. La venta no espera a SUNAT.
+- **Boleta:** se firma y espera al Resumen Diario.
+
+### Cola de envío
+
+Un proceso de fondo (sin Hangfire) revisa la cola cada 10 segundos (`Facturacion:IntervaloColaSegundos`) y reserva cada trabajo con `FOR UPDATE SKIP LOCKED`. Trabajos:
+
+| Trabajo | Qué hace |
+|---|---|
+| `EnviarFactura` | `sendBill`; guarda el CDR y, si es aceptada, declara la venta |
+| `EnviarResumenBoletas` | `sendSummary`; guarda el ticket |
+| `ConsultarTicket` | `getStatus`; con 98 («en proceso») vuelve a consultar al minuto, hasta 60 veces |
+| `ConsultarCdr` | `getStatusCdr` (solo producción): el CDR de una factura que respondió 1033 |
+
+Si un trabajo falla (sin respuesta, timeout, error 0100–1999 o HTTP 401 de SUNAT), se reintenta a los 1, 2, 4, 8, 16 y 32 minutos, hasta 8 intentos (`Facturacion:MaxIntentosEnvio`), alrededor de hora y media en total. Después queda **Fallido** y Gerencia recibe un aviso en la campanita. Reintentar es seguro porque SUNAT no registra dos veces el mismo comprobante (1033).
+
+### Resumen Diario
+
+Cada hora y a las 23:30 (hora de Perú) se agrupan las boletas firmadas por fecha de emisión, en resúmenes `RC-AAAAMMDD-n` de hasta 500 líneas (`Facturacion:LineasMaximasResumen`). La n sale de `CorrelativosDiarios`, con fila bloqueada. Cada resumen se firma, se guarda y entra a la cola. El plazo de SUNAT es de 7 días calendario; si una boleta lleva 2 días sin aceptarse, Gerencia recibe un aviso (uno por día).
+
+Si SUNAT rechaza un resumen, todas sus boletas quedan rechazadas con el motivo y Gerencia recibe un aviso. Vuelven a un resumen solo cuando se corrigen y se reemiten con `POST /api/comprobantes/{id}/emitir`, con el mismo número.
+
+### Anulación
+
+- Aceptado por SUNAT: no se anula directo; hace falta una nota de crédito o una comunicación de baja (Paso 5).
+- Boleta en un resumen por enviar o con ticket pendiente: hay que esperar la respuesta de SUNAT.
+- Factura en la cola sin enviar: se anula y sale de la cola.
+
+### Seguimiento
+
+`GET /api/facturacion/pendientes` (Gerencia, permiso `configuracion.editar`) lista los comprobantes y resúmenes que SUNAT todavía no aceptó, con el estado de la cola, los intentos y el último error. La pantalla llega en el Paso 6.
 
 ## Ambiente Beta
 
@@ -46,9 +85,16 @@ Probado contra Beta el 30/11/2026, con el RUC de Team Benavides y un certificado
 - boleta con DNI: aceptada;
 - boleta sin documento (cliente «varios», código `-`): aceptada;
 - XML alterado después de firmar: rechazado con 2335;
-- reenvío de una factura aceptada: Beta la vuelve a aceptar (no responde 1033 como producción).
+- reenvío de una factura aceptada: a veces Beta la vuelve a aceptar y a veces responde HTTP 401 sin SOAP (producción responde 1033).
 
-La firma con RSA-SHA256 y el correlativo sin ceros a la izquierda (`F001-1`) quedaron confirmados. Una vez Beta respondió HTTP 401 sin SOAP; al repetir, aceptó. El sistema lo trata como «SUNAT no procesó» y deja el comprobante firmado para reintentar.
+La firma con RSA-SHA256 y el correlativo sin ceros a la izquierda (`F001-1`) quedaron confirmados. Beta también responde HTTP 401 «Authorization Required» cuando recibe varios envíos a la vez. El sistema trata el 401 como «SUNAT no procesó» y deja el comprobante firmado para reintentar.
+
+Resumen Diario, probado el 01/12/2026:
+
+- la primera versión fue rechazada al enviarla con 2992 («Tasa del tributo faltante para código 1000»): cada línea necesita la tasa del IGV (`cbc:Percent`). Con la tasa, SUNAT aceptó el envío y devolvió el ticket;
+- `getStatus` no se pudo validar: ese día Beta respondía `Server.200 — Failed to establish a backside connection` a los 63 segundos, incluso con un ticket inventado. Es una falla del servidor de SUNAT; el sistema la reintenta. Falta repetir `Beta_ResumenDiarioDeBoletas` cuando Beta se recupere.
+
+Si una factura queda fallida después de los reintentos, en producción la cola pregunta a SUNAT con `getStatusCdr` si la tiene, por si la respuesta se perdió. Si la encuentra, la marca aceptada y declara la venta.
 
 ### Probar en Beta desde la PC
 

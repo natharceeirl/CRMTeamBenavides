@@ -11,10 +11,14 @@ namespace CRMTeamBenavides.Api.Services.Facturacion;
 /// </summary>
 public sealed class SunatProviderMock : ISunatProvider
 {
-    private readonly ConcurrentDictionary<string, byte> _recibidos = new(StringComparer.OrdinalIgnoreCase);
+    // CDR de cada comprobante aceptado, por nombre de archivo: un segundo envío responde 1033 y
+    // getStatusCdr lo devuelve.
+    private readonly ConcurrentDictionary<string, byte[]> _recibidos = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, RespuestaSunat> _tickets = new();
 
     public string Modo => FacturacionSettings.ModoMock;
+
+    public bool ConsultaCdrDisponible => true;
 
     public Task<RespuestaSunat> EnviarComprobanteAsync(string nombreZip, byte[] zip, CancellationToken ct = default)
     {
@@ -24,16 +28,22 @@ public sealed class SunatProviderMock : ISunatProvider
             return Task.FromResult(error);
         }
 
-        if (!_recibidos.TryAdd(nombre!, 0))
+        var descripcion = $"El comprobante numero {id}, ha sido aceptado";
+        var cdr = Cdr(nombre!, id!, "0", descripcion);
+        if (!_recibidos.TryAdd(nombre!, cdr))
         {
             return Task.FromResult(RespuestaSunat.Excepcion(
                 InterpretacionRespuestaSunat.CodigoYaRegistrado,
                 "El comprobante fue registrado previamente con otros datos"));
         }
 
-        var descripcion = $"El comprobante numero {id}, ha sido aceptado";
-        return Task.FromResult(new RespuestaSunat("0", descripcion, Cdr(nombre!, id!, "0", descripcion), []));
+        return Task.FromResult(new RespuestaSunat("0", descripcion, cdr, []));
     }
+
+    public Task<RespuestaSunat> ConsultarCdrAsync(string ruc, string codigoTipo, string serie, int numero, CancellationToken ct = default) =>
+        Task.FromResult(_recibidos.TryGetValue($"{ruc}-{codigoTipo}-{serie}-{numero}", out var cdr)
+            ? RespuestaSunat.DesdeCdr(cdr)
+            : RespuestaSunat.Excepcion("0127", "No existe el CDR solicitado"));
 
     public Task<RespuestaTicketSunat> EnviarResumenAsync(string nombreZip, byte[] zip, CancellationToken ct = default)
     {
@@ -83,9 +93,11 @@ public sealed class SunatProviderMock : ISunatProvider
             return (RespuestaSunat.Excepcion("0306", "No se puede leer (parsear) el archivo XML"), null, null);
         }
 
-        // RUC-TIPO-SERIE-NUMERO: el ID del XML es SERIE-NUMERO.
+        // RUC-TIPO-SERIE-NUMERO: el ID del XML es SERIE-NUMERO. En un resumen o una baja
+        // (RUC-RC-AAAAMMDD-n, RUC-RA-AAAAMMDD-n) el ID es RC-AAAAMMDD-n.
         var partes = nombre.Split('-');
-        if (partes.Length < 4 || id != string.Join('-', partes.Skip(2)))
+        var esLote = partes.Length >= 4 && partes[1] is "RC" or "RA";
+        if (partes.Length < 4 || id != string.Join('-', partes.Skip(esLote ? 1 : 2)))
         {
             return (RespuestaSunat.Excepcion("1049", "ID - El nombre del archivo no coincide con el ID del XML"), null, null);
         }

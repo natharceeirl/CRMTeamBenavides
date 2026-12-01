@@ -161,23 +161,40 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
 
     public async Task<ServiceResult<ResultadoEmision>> EmitirAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
     {
-        var estado = await _context.Comprobantes
+        var actual = await _context.Comprobantes
             .Where(c => c.Id == comprobanteId && c.Activo)
-            .Select(c => (EstadoSunat?)c.EstadoSunat)
+            .Select(c => new { c.EstadoSunat, c.Tipo })
             .FirstOrDefaultAsync(ct);
 
-        if (estado is null)
+        if (actual is null)
         {
             return ServiceResult<ResultadoEmision>.NotFound();
         }
 
-        if (estado is EstadoSunat.NoEnviado or EstadoSunat.Rechazado)
+        ServiceResult<ResultadoEmision>? firma = null;
+        if (actual.EstadoSunat is EstadoSunat.NoEnviado or EstadoSunat.Rechazado)
         {
-            var firma = await GenerarYFirmarAsync(comprobanteId, usuarioId, ct);
+            firma = await GenerarYFirmarAsync(comprobanteId, usuarioId, ct);
             if (!firma.IsSuccess)
             {
                 return firma;
             }
+        }
+
+        // Fuera de Beta, una boleta no se envía sola: queda firmada para el próximo Resumen Diario.
+        var esBoleta = string.Equals(actual.Tipo, nameof(TipoComprobante.Boleta), StringComparison.OrdinalIgnoreCase);
+        if (esBoleta && !string.Equals(_settings.Modo, FacturacionSettings.ModoBeta, StringComparison.OrdinalIgnoreCase))
+        {
+            if (firma is not null)
+            {
+                return ServiceResult<ResultadoEmision>.Success(firma.Data! with
+                {
+                    DescripcionRespuesta = "Firmada: irá en el próximo Resumen Diario."
+                });
+            }
+
+            return ServiceResult<ResultadoEmision>.Invalid(
+                $"La boleta está en estado {actual.EstadoSunat}: las boletas se informan en el Resumen Diario.");
         }
 
         return await EnviarComprobanteAsync(comprobanteId, usuarioId, ct);

@@ -44,6 +44,13 @@ public static class FacturacionServiceCollectionExtensions
         services.AddSingleton<ICertificadoDigitalProvider, CertificadoDigitalArchivo>();
         services.AddScoped<IEmisionElectronicaService, EmisionElectronicaService>();
         services.AddScoped<ConfiguracionEmisorService>();
+
+        // Paso 4: emisión automática, Resumen Diario y cola de envío.
+        services.AddScoped<IAvisosFacturacion, AvisosFacturacion>();
+        services.AddScoped<IColaComprobantesService, ColaComprobantesService>();
+        services.AddScoped<IResumenDiarioService, ResumenDiarioService>();
+        services.AddScoped<IRegistroComprobanteElectronico, RegistroComprobanteElectronico>();
+        services.AddHostedService<ColaComprobantesBackgroundService>();
         return services;
     }
 }

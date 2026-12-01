@@ -62,9 +62,14 @@ services:
       # Facturación electrónica SUNAT: Mock por defecto (no sale nada a SUNAT). Produccion
       # exige el emisor en Produccion (configurar-emisor), el certificado real y la clave SOL.
       Facturacion__Modo: ${FACTURACION_MODO:-Mock}
+      # Emisión automática al registrar factura o boleta: apagada hasta el Go Live.
+      Facturacion__EmisionAutomatica: ${FACTURACION_EMISION_AUTOMATICA:-false}
       Facturacion__CertificadoPassword: ${FACTURACION_CERTIFICADO_PASSWORD:-}
       Facturacion__ClaveSol: ${FACTURACION_CLAVE_SOL:-}
       Facturacion__AlgoritmoFirma: ${FACTURACION_ALGORITMO_FIRMA:-Sha256}
+      # Emisión automática al registrar facturas y boletas, con Resumen Diario cada hora.
+      # Apagada hasta el Go Live.
+      Facturacion__EmisionAutomatica: ${FACTURACION_EMISION_AUTOMATICA:-false}
       # Yamaha v3: integración de servicios de datos (Ventas, Stock, Servicio Técnico).
       # Permanece en "false" por defecto hasta tener credenciales y autorización para enviar.
       YamahaApi__Enabled: ${YAMAHA_ENABLED:-false}

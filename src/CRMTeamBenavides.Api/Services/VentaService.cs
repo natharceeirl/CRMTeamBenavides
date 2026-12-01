@@ -10,11 +10,14 @@ public class VentaService : IVentaService
 {
     private readonly ApplicationDbContext _context;
     private readonly IAuditoriaService _auditoriaService;
+    private readonly IRegistroComprobanteElectronico? _registroElectronico;
 
-    public VentaService(ApplicationDbContext context, IAuditoriaService auditoriaService)
+    /// <param name="registroElectronico">El facturador: sin él (pruebas antiguas) el registro es solo interno.</param>
+    public VentaService(ApplicationDbContext context, IAuditoriaService auditoriaService, IRegistroComprobanteElectronico? registroElectronico = null)
     {
         _context = context;
         _auditoriaService = auditoriaService;
+        _registroElectronico = registroElectronico;
     }
 
     public async Task<List<VentaResponse>> GetAllAsync(FiltrosVentas filtros, Guid? soloClienteId = null)
@@ -1425,6 +1428,34 @@ public class VentaService : IVentaService
                 "Si es de otro talonario, escribe también el número.");
         }
 
+        // Emisión electrónica: solo un comprobante de serie electrónica (F/B) se firma y se envía.
+        // Su número lo pone el correlativo; el número a mano queda para series de papel o contingencia.
+        var emitirElectronico = _registroElectronico is { EmisionAutomatica: true }
+            && _registroElectronico.EsSerieElectronica(tipoEnum, serieFinal);
+        if (_registroElectronico is { EmisionAutomatica: true })
+        {
+            if (emitirElectronico && numeroManual is not null)
+            {
+                return ServiceResult<ComprobanteResponse>.Invalid(
+                    $"La serie {serieFinal} es electrónica: su número lo pone el sistema. Deja el número en blanco.");
+            }
+
+            if (!emitirElectronico && numeroManual is null)
+            {
+                return ServiceResult<ComprobanteResponse>.Invalid(
+                    $"La serie {serieFinal} no es electrónica (papel o contingencia): escribe el número del talonario.");
+            }
+
+            if (emitirElectronico)
+            {
+                var motivo = await _registroElectronico.ValidarAsync(ventaId, tipoEnum, serieFinal, venta.Total);
+                if (motivo is not null)
+                {
+                    return ServiceResult<ComprobanteResponse>.Invalid(motivo);
+                }
+            }
+        }
+
         await using var transaction = await _context.Database.BeginTransactionAsync();
         try
         {
@@ -1470,13 +1501,27 @@ public class VentaService : IVentaService
             try
             {
                 await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex)
             {
                 await transaction.RollbackAsync();
-                return ServiceResult<ComprobanteResponse>.Invalid("La venta ya cuenta con un comprobante registrado.");
+                return ServiceResult<ComprobanteResponse>.Invalid(EsNumeroRepetido(ex)
+                    ? $"Ya existe un comprobante {comprobante.Tipo} {comprobante.Serie}-{comprobante.Numero}."
+                    : "La venta ya cuenta con un comprobante registrado.");
             }
+
+            if (emitirElectronico)
+            {
+                // Firma y encola en la misma transacción: si no se puede firmar, no queda registrado.
+                var firma = await _registroElectronico!.FirmarYEncolarAsync(comprobante.Id, usuarioId);
+                if (!firma.IsSuccess)
+                {
+                    await transaction.RollbackAsync();
+                    return ServiceResult<ComprobanteResponse>.Invalid(firma.Error ?? "No se pudo firmar el comprobante.");
+                }
+            }
+
+            await transaction.CommitAsync();
 
             await _auditoriaService.RegistrarEventoAsync(
                 usuarioId,
@@ -1521,6 +1566,16 @@ public class VentaService : IVentaService
         if (venta.Comprobante.Estado == "Anulado")
         {
             return ServiceResult<ComprobanteResponse>.Invalid("El comprobante ya se encuentra anulado.");
+        }
+
+        if (_registroElectronico is not null)
+        {
+            // Lo que SUNAT ya aceptó se anula con nota de crédito o baja; lo que no salió, sale de la cola.
+            var bloqueo = await _registroElectronico.PrepararAnulacionAsync(venta.Comprobante);
+            if (bloqueo is not null)
+            {
+                return ServiceResult<ComprobanteResponse>.Invalid(bloqueo);
+            }
         }
 
         venta.Comprobante.Estado = "Anulado";
@@ -1808,6 +1863,11 @@ public class VentaService : IVentaService
         return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(venta));
     }
 
+    /// <summary>La base rechazó el número porque ese tipo, serie y número ya existe.</summary>
+    private static bool EsNumeroRepetido(DbUpdateException ex) =>
+        ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation } pg
+        && (pg.ConstraintName?.Contains("Tipo_Serie_Numero", StringComparison.Ordinal) ?? false);
+
     private static ComprobanteResponse MapToComprobanteResponse(Comprobante c) => new(
         c.Id,
         c.VentaId,
@@ -1826,5 +1886,7 @@ public class VentaService : IVentaService
         c.MetodoPagoPrincipal,
         c.Observaciones,
         c.OrdenServicioId,
-        c.SubtotalGratuito);
+        c.SubtotalGratuito,
+        c.EstadoSunat.ToString(),
+        c.SunatDescripcionRespuesta);
 }

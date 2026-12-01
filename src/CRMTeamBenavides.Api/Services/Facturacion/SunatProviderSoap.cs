@@ -28,9 +28,38 @@ public sealed partial class SunatProviderSoap(
 
     public string Modo => _settings.Modo;
 
-    private string Url => string.Equals(_settings.Modo, FacturacionSettings.ModoProduccion, StringComparison.OrdinalIgnoreCase)
-        ? _settings.UrlProduccion
-        : _settings.UrlBeta;
+    private bool EsProduccion => string.Equals(_settings.Modo, FacturacionSettings.ModoProduccion, StringComparison.OrdinalIgnoreCase);
+
+    private string Url => EsProduccion ? _settings.UrlProduccion : _settings.UrlBeta;
+
+    /// <summary>billConsultService existe solo en producción.</summary>
+    public bool ConsultaCdrDisponible => EsProduccion;
+
+    public async Task<RespuestaSunat> ConsultarCdrAsync(string ruc, string codigoTipo, string serie, int numero, CancellationToken ct = default)
+    {
+        if (!ConsultaCdrDisponible)
+        {
+            throw new ConfiguracionFacturacionException("La consulta de CDR de SUNAT solo existe en producción.");
+        }
+
+        var (respuesta, falta) = await LlamarAsync("getStatusCdr",
+        [
+            new XElement("rucComprobante", ruc),
+            new XElement("tipoComprobante", codigoTipo),
+            new XElement("serieComprobante", serie),
+            new XElement("numeroComprobante", numero)
+        ], ct, _settings.UrlConsultaCdr);
+        if (falta is not null)
+        {
+            return falta;
+        }
+
+        var contenido = Hijo(respuesta!, "content");
+        return string.IsNullOrWhiteSpace(contenido)
+            ? RespuestaSunat.Excepcion(Hijo(respuesta!, "statusCode")?.Trim() ?? "SOAP",
+                Hijo(respuesta!, "statusMessage")?.Trim() ?? "SUNAT no devolvió el CDR.")
+            : RespuestaSunat.DesdeCdr(Convert.FromBase64String(contenido));
+    }
 
     public async Task<RespuestaSunat> EnviarComprobanteAsync(string nombreZip, byte[] zip, CancellationToken ct = default)
     {
@@ -88,7 +117,8 @@ public sealed partial class SunatProviderSoap(
     ];
 
     /// <summary>Hace la llamada y devuelve el cuerpo de la respuesta, o la falta SOAP convertida en respuesta.</summary>
-    private async Task<(XElement? Respuesta, RespuestaSunat? Falta)> LlamarAsync(string operacion, IEnumerable<XElement> parametros, CancellationToken ct)
+    private async Task<(XElement? Respuesta, RespuestaSunat? Falta)> LlamarAsync(
+        string operacion, IEnumerable<XElement> parametros, CancellationToken ct, string? url = null)
     {
         var (usuario, clave) = await credenciales.ObtenerAsync(ct);
 
@@ -105,7 +135,7 @@ public sealed partial class SunatProviderSoap(
                 new XElement(SoapEnv + "Body",
                     new XElement(Ser + operacion, parametros))));
 
-        using var solicitud = new HttpRequestMessage(HttpMethod.Post, Url)
+        using var solicitud = new HttpRequestMessage(HttpMethod.Post, url ?? Url)
         {
             Content = new StringContent(sobre.ToString(SaveOptions.DisableFormatting), Encoding.UTF8, "text/xml")
         };

@@ -14,7 +14,9 @@ public enum TipoNotificacion
     OrdenLista,
     PedidoLimaRecibido,
     CitaConfirmada,
-    OrdenAsignada
+    OrdenAsignada,
+    /// <summary>Un comprobante electrónico rechazado, sin respuesta de SUNAT o fuera de plazo.</summary>
+    ComprobanteSunat
 }
 
 public enum EstadoEnvioNotificacion

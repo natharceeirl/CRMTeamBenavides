@@ -60,6 +60,9 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
     public DbSet<EmisorElectronico> EmisoresElectronicos => Set<EmisorElectronico>();
     public DbSet<SerieComprobante> SeriesComprobante => Set<SerieComprobante>();
     public DbSet<OutboxComprobante> OutboxComprobantes => Set<OutboxComprobante>();
+    public DbSet<ResumenDiario> ResumenesDiarios => Set<ResumenDiario>();
+    public DbSet<ResumenDiarioDetalle> ResumenDiarioDetalles => Set<ResumenDiarioDetalle>();
+    public DbSet<CorrelativoDiario> CorrelativosDiarios => Set<CorrelativoDiario>();
 
     // Notificaciones
     public DbSet<DispositivoNotificacion> DispositivosNotificacion => Set<DispositivoNotificacion>();
@@ -518,6 +521,12 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
 
             entity.HasIndex(c => c.EstadoSunat);
             entity.HasIndex(c => c.ComprobanteAfectadoId);
+
+            // Un mismo tipo, serie y número no se repite: SUNAT identifica el comprobante así.
+            // Un anulado conserva su número (sigue Activo con Estado = "Anulado").
+            entity.HasIndex(c => new { c.Tipo, c.Serie, c.Numero })
+                .IsUnique()
+                .HasFilter("\"Activo\" = true AND \"Serie\" IS NOT NULL AND \"Numero\" IS NOT NULL");
         });
 
         // --- Facturación electrónica SUNAT ---
@@ -582,9 +591,59 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
                 .HasForeignKey(o => o.ComprobanteId)
                 .OnDelete(DeleteBehavior.SetNull);
 
+            entity.HasOne(o => o.ResumenDiario)
+                .WithMany()
+                .HasForeignKey(o => o.ResumenDiarioId)
+                .OnDelete(DeleteBehavior.SetNull);
+
             entity.HasIndex(o => o.IdempotencyKey).IsUnique();
             entity.HasIndex(o => new { o.Estado, o.ProximoIntentoUtc, o.ReservadoHastaUtc });
             entity.HasIndex(o => o.ComprobanteId);
+            entity.HasIndex(o => o.ResumenDiarioId);
+        });
+
+        modelBuilder.Entity<ResumenDiario>(entity =>
+        {
+            entity.ToTable("ResumenesDiarios");
+
+            entity.Property(r => r.Identificador).IsRequired().HasMaxLength(20);
+            entity.Property(r => r.Estado).HasConversion<string>().HasMaxLength(30);
+            entity.Property(r => r.Ticket).HasMaxLength(64);
+            entity.Property(r => r.SunatCodigoRespuesta).HasMaxLength(10);
+            entity.Property(r => r.SunatDescripcionRespuesta).HasMaxLength(1000);
+            entity.Property(r => r.XmlRutaRelativa).HasMaxLength(500);
+            entity.Property(r => r.XmlHashSha256).HasMaxLength(64);
+            entity.Property(r => r.CdrRutaRelativa).HasMaxLength(500);
+            entity.Property(r => r.CdrHashSha256).HasMaxLength(64);
+
+            entity.HasIndex(r => r.Identificador).IsUnique();
+            entity.HasIndex(r => r.Estado);
+        });
+
+        modelBuilder.Entity<ResumenDiarioDetalle>(entity =>
+        {
+            entity.ToTable("ResumenDiarioDetalles");
+
+            entity.HasOne(d => d.ResumenDiario)
+                .WithMany(r => r.Detalles)
+                .HasForeignKey(d => d.ResumenDiarioId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(d => d.Comprobante)
+                .WithMany()
+                .HasForeignKey(d => d.ComprobanteId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(d => new { d.ResumenDiarioId, d.Linea }).IsUnique();
+            entity.HasIndex(d => d.ComprobanteId);
+        });
+
+        modelBuilder.Entity<CorrelativoDiario>(entity =>
+        {
+            entity.ToTable("CorrelativosDiarios");
+
+            entity.Property(c => c.Tipo).IsRequired().HasMaxLength(2);
+            entity.HasIndex(c => new { c.Tipo, c.Fecha }).IsUnique();
         });
 
         modelBuilder.Entity<ConsultaChatbot>()

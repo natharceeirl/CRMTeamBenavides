@@ -142,6 +142,8 @@ public class EmisionElectronicaServiceTests : IDisposable
         public Task<RespuestaSunat> EnviarComprobanteAsync(string nombreZip, byte[] zip, CancellationToken ct = default) => throw error;
         public Task<RespuestaTicketSunat> EnviarResumenAsync(string nombreZip, byte[] zip, CancellationToken ct = default) => throw error;
         public Task<RespuestaSunat> ConsultarTicketAsync(string ticket, CancellationToken ct = default) => throw error;
+        public bool ConsultaCdrDisponible => false;
+        public Task<RespuestaSunat> ConsultarCdrAsync(string ruc, string codigoTipo, string serie, int numero, CancellationToken ct = default) => throw error;
     }
 
     [Fact]
@@ -303,9 +305,13 @@ public class EmisionElectronicaServiceTests : IDisposable
         var reenvio = await servicio.EnviarComprobanteAsync(comprobante.Id);
         Mostrar("Reenvío", comprobante, reenvio);
 
-        // Lo que haga Beta con el reenvío (1033 o aceptarlo otra vez) no puede dejarla sin aceptar.
-        Assert.True(reenvio.IsSuccess, reenvio.Error);
-        Assert.Contains(comprobante.EstadoSunat, new[] { EstadoSunat.Aceptado, EstadoSunat.AceptadoConObservaciones });
+        // Beta no responde igual cada vez: la vuelve a aceptar o contesta HTTP 401 sin SOAP
+        // (producción responde 1033). Pase lo que pase, nunca puede quedar rechazada.
+        Assert.NotEqual(EstadoSunat.Rechazado, comprobante.EstadoSunat);
+        if (!reenvio.IsSuccess)
+        {
+            Assert.Equal(EstadoSunat.Firmado, comprobante.EstadoSunat);
+        }
     }
 
     [FactSunatBeta]
