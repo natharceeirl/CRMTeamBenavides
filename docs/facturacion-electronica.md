@@ -10,7 +10,7 @@ Facturador propio que emite directo a SUNAT (cambio de alcance aprobado el 27/11
 | 2 | Hecho | XML UBL 2.1 de facturas y boletas, firma XML-DSig con el `.pfx`, ZIP, lectura del CDR y SUNAT simulado (Mock) |
 | 3 | Hecho | Cliente SOAP de SUNAT (Beta y producción), comando `configurar-emisor` y endpoint `POST /api/comprobantes/{id}/emitir` |
 | 4 | Hecho | Emisión automática al registrar, cola de envío con reintentos, Resumen Diario de boletas con su ticket, anulación y avisos; migración `AgregarResumenDiario` |
-| 5 | Pendiente | Notas de crédito y débito, y comunicación de baja |
+| 5 | Hecho | Notas de crédito y débito (`sendBill`), comunicación de baja de facturas (`sendSummary`), anulación que emite la nota de crédito, y el extractor D-04C de Yamaha; migración `AgregarNotasYBajas` |
 | 6 | Pendiente | PDF con QR y pantallas en la web |
 | 7 | Pendiente | Declaración en lote |
 
@@ -57,9 +57,26 @@ Si SUNAT rechaza un resumen, todas sus boletas quedan rechazadas con el motivo y
 
 ### Anulación
 
-- Aceptado por SUNAT: no se anula directo; hace falta una nota de crédito o una comunicación de baja (Paso 5).
+- Aceptado por SUNAT: la anulación procede de inmediato y emite una nota de crédito por anulación de la operación (catálogo 09, motivo 01), tanto para factura como para boleta. El comprobante original queda `Anulado` en el sistema pero sigue válido ante SUNAT hasta que la nota de crédito se acepte.
 - Boleta en un resumen por enviar o con ticket pendiente: hay que esperar la respuesta de SUNAT.
 - Factura en la cola sin enviar: se anula y sale de la cola.
+- Comprobante que nunca se envió (modo Mock o emisión apagada): se anula sin nota de crédito, no hay nada que acreditar.
+- Al anular la venta se reponen el stock y se revierten (desactivan) sus pagos.
+
+## Notas de crédito/débito y comunicación de baja (Paso 5)
+
+Son acciones de Gerencia (permiso `ventas.anular`), por estos endpoints:
+
+- `POST /api/comprobantes/{id}/notas`: emite una nota sobre el comprobante `{id}` (que SUNAT ya aceptó). Cuerpo: `TipoNota` (`NotaCredito`/`NotaDebito`), `CodigoMotivo`, `Descripcion` opcional, `Serie` opcional, `Items` (para la nota de crédito 07) y `MontoDebito`/`DebitoGravado` (para la nota de débito).
+- `POST /api/comprobantes/{id}/baja`: comunica la baja de la factura `{id}`. Cuerpo: `Motivo`.
+
+**Notas de crédito** (catálogo 09): `01` anulación de la operación, `02` error en el RUC y `06` devolución total reproducen todas las líneas del comprobante; `07` devolución por ítem toma las líneas y cantidades indicadas, escaladas. **Notas de débito** (catálogo 10): `01` intereses por mora, `02` aumento en el valor y `03` penalidades, con una sola línea por el monto. Los descuentos (04, 05, 08, 09) y la corrección de crédito (13) quedan fuera hasta que el cliente los pida.
+
+Una nota se vincula al comprobante afectado por `ComprobanteAfectadoId` (no tiene `VentaId`), congela sus líneas en `DetallesNota`, se firma y entra a la cola como una factura (`sendBill`). Las series por defecto son `FC01`/`BC01` (crédito) y `FD01` (débito); se pueden sembrar más. Tras aceptar la nota, el comprobante afectado sigue `Emitido`/`Aceptado`.
+
+**Comunicación de baja** (solo facturas, dentro de 7 días calendario de la emisión; las boletas se anulan con nota de crédito): genera un lote `RA-AAAAMMDD-n` (XML `VoidedDocuments`) reutilizando `ResumenesDiarios` con la columna `Tipo` = `RA`, se firma y va por `sendSummary` como el Resumen Diario. La factura queda `BajaSolicitada` y, al aceptarse el ticket, `DadoDeBaja` y `Anulado`. Si SUNAT la rechaza, la factura vuelve a `Aceptado` (sigue vigente) y se avisa a Gerencia para emitir una nota de crédito.
+
+El extractor **D-04C** de Yamaha proyecta las notas de crédito totales aceptadas como reversiones (montos negativos, `TipoDocumentoVenta = "NOTA DE CREDITO"`). `YamahaApi:NotaCreditoUsaNumeroOriginal` (por defecto `true`) elige si `NumeroComprobante` lleva el número del comprobante original o el de la nota; falta cerrar ese dato con YMDP. Las notas parciales (07) no se proyectan hasta acordar su mapeo.
 
 ### Seguimiento
 

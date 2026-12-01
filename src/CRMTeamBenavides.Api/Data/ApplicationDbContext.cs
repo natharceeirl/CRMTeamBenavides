@@ -53,6 +53,7 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
     public DbSet<Venta> Ventas => Set<Venta>();
     public DbSet<DetalleVenta> DetallesVenta => Set<DetalleVenta>();
     public DbSet<Comprobante> Comprobantes => Set<Comprobante>();
+    public DbSet<DetalleNota> DetallesNota => Set<DetalleNota>();
     public DbSet<MetodoPago> MetodosPago => Set<MetodoPago>();
     public DbSet<Pago> Pagos => Set<Pago>();
 
@@ -519,6 +520,19 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
                 .HasForeignKey(c => c.ComprobanteAfectadoId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            // Venta ↔ Comprobante: una venta tiene a lo sumo un comprobante (factura/boleta). Una
+            // nota de crédito/débito no tiene venta (VentaId nulo) y se vincula por ComprobanteAfectadoId.
+            entity.HasOne(c => c.Venta)
+                .WithOne(v => v.Comprobante)
+                .HasForeignKey<Comprobante>(c => c.VentaId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .IsRequired(false);
+
+            // Índice único filtrado: una sola venta por comprobante, pero muchas notas sin venta.
+            entity.HasIndex(c => c.VentaId)
+                .IsUnique()
+                .HasFilter("\"VentaId\" IS NOT NULL");
+
             entity.HasIndex(c => c.EstadoSunat);
             entity.HasIndex(c => c.ComprobanteAfectadoId);
 
@@ -606,6 +620,7 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
         {
             entity.ToTable("ResumenesDiarios");
 
+            entity.Property(r => r.Tipo).IsRequired().HasMaxLength(2);
             entity.Property(r => r.Identificador).IsRequired().HasMaxLength(20);
             entity.Property(r => r.Estado).HasConversion<string>().HasMaxLength(30);
             entity.Property(r => r.Ticket).HasMaxLength(64);
@@ -634,7 +649,30 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
                 .HasForeignKey(d => d.ComprobanteId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            entity.Property(d => d.MotivoBaja).HasMaxLength(500);
+
             entity.HasIndex(d => new { d.ResumenDiarioId, d.Linea }).IsUnique();
+            entity.HasIndex(d => d.ComprobanteId);
+        });
+
+        modelBuilder.Entity<DetalleNota>(entity =>
+        {
+            entity.ToTable("DetallesNota");
+
+            entity.Property(d => d.Descripcion).IsRequired().HasMaxLength(500);
+            entity.Property(d => d.CodigoInterno).HasMaxLength(50);
+            entity.Property(d => d.CodigoProductoSunat).HasMaxLength(10);
+            entity.Property(d => d.CodigoUnidad).IsRequired().HasMaxLength(5);
+            entity.Property(d => d.Cantidad).HasPrecision(12, 2);
+            entity.Property(d => d.ValorVenta).HasPrecision(12, 2);
+            entity.Property(d => d.Igv).HasPrecision(12, 2);
+            entity.Property(d => d.PorcentajeIgv).HasPrecision(5, 2);
+
+            entity.HasOne(d => d.Comprobante)
+                .WithMany(c => c.DetallesNota)
+                .HasForeignKey(d => d.ComprobanteId)
+                .OnDelete(DeleteBehavior.Cascade);
+
             entity.HasIndex(d => d.ComprobanteId);
         });
 

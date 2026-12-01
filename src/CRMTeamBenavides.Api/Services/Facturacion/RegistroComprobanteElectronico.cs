@@ -32,15 +32,26 @@ public interface IRegistroComprobanteElectronico
 
     /// <summary>
     /// Antes de anular: null si se puede (y saca de la cola lo que no se envió todavía), o el
-    /// motivo si SUNAT ya lo aceptó o lo está procesando.
+    /// motivo si no se puede todavía (SUNAT está procesando su Resumen, o ya hay una baja). Un
+    /// comprobante que SUNAT ya aceptó SÍ se puede anular: la anulación emite una nota de crédito
+    /// con <see cref="EmitirNotaAnulacionAsync"/> (decisión del 25/09).
     /// </summary>
     Task<string?> PrepararAnulacionAsync(Comprobante comprobante, CancellationToken ct = default);
+
+    /// <summary>
+    /// Si el comprobante estaba aceptado por SUNAT, emite y encola una nota de crédito por
+    /// anulación de la operación (catálogo 09, motivo 01). Devuelve el error si no se pudo emitir,
+    /// o null si se emitió o si el comprobante nunca llegó a SUNAT (no hay nada que acreditar).
+    /// Se llama después de marcar el comprobante como anulado en el sistema.
+    /// </summary>
+    Task<string?> EmitirNotaAnulacionAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default);
 }
 
 public sealed class RegistroComprobanteElectronico(
     ApplicationDbContext context,
     IEmisionElectronicaService emision,
     IColaComprobantesService cola,
+    INotaElectronicaService notas,
     IOptions<FacturacionSettings> opciones) : IRegistroComprobanteElectronico
 {
     public bool EmisionAutomatica => opciones.Value.EmisionAutomatica;
@@ -114,9 +125,10 @@ public sealed class RegistroComprobanteElectronico(
         switch (comprobante.EstadoSunat)
         {
             case EstadoSunat.Aceptado or EstadoSunat.AceptadoConObservaciones:
-                return "SUNAT ya aceptó este comprobante: se anula con una nota de crédito o una comunicación de baja.";
+                // Se permite anular: la anulación emitirá una nota de crédito (EmitirNotaAnulacionAsync).
+                return null;
             case EstadoSunat.BajaSolicitada or EstadoSunat.DadoDeBaja:
-                return "Este comprobante ya tiene una baja ante SUNAT.";
+                return "Este comprobante ya tiene una baja en trámite o aceptada ante SUNAT.";
             case EstadoSunat.TicketPendiente:
                 return "SUNAT todavía está procesando su Resumen Diario: espera la respuesta antes de anularlo.";
         }
@@ -147,5 +159,26 @@ public sealed class RegistroComprobanteElectronico(
         }
 
         return null;
+    }
+
+    public async Task<string?> EmitirNotaAnulacionAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
+    {
+        var estado = await context.Comprobantes
+            .Where(c => c.Id == comprobanteId)
+            .Select(c => (EstadoSunat?)c.EstadoSunat)
+            .FirstOrDefaultAsync(ct);
+
+        // Solo necesita nota de crédito lo que SUNAT llegó a aceptar; lo que nunca se envió no acredita nada.
+        if (estado is not (EstadoSunat.Aceptado or EstadoSunat.AceptadoConObservaciones))
+        {
+            return null;
+        }
+
+        var resultado = await notas.EmitirNotaAsync(
+            comprobanteId,
+            new EmitirNotaRequest(nameof(TipoComprobante.NotaCredito), CatalogosSunat.NcAnulacionOperacion),
+            usuarioId, ct);
+
+        return resultado.IsSuccess ? null : resultado.Error;
     }
 }

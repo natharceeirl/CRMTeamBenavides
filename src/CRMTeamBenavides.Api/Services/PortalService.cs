@@ -102,7 +102,7 @@ public class PortalService : IPortalService
 
         var responses = comprobantes.Select(c => new PortalComprobanteResponse(
             Id: c.Id,
-            VentaId: c.VentaId,
+            VentaId: c.VentaId ?? Guid.Empty,
             OrdenServicioId: c.OrdenServicioId ?? c.Venta?.OrdenServicioId,
             NumeroOrden: c.OrdenServicio?.NumeroOrden,
             Tipo: c.Tipo.ToString(),

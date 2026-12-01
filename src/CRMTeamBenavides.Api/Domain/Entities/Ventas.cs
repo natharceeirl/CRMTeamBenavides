@@ -151,10 +151,14 @@ public class DetalleVenta : BaseEntity
 
 public class Comprobante : BaseEntity
 {
-    public Guid VentaId { get; set; }
-    public Venta Venta { get; set; } = null!;
+    /// <summary>
+    /// Venta de la que sale el comprobante. Nulo en una nota de crédito o débito: la nota no
+    /// nace de una venta, sino que afecta a otro comprobante (<see cref="ComprobanteAfectadoId"/>).
+    /// </summary>
+    public Guid? VentaId { get; set; }
+    public Venta? Venta { get; set; }
 
-    public string Tipo { get; set; } = "Boleta"; // Boleta, Factura
+    public string Tipo { get; set; } = "Boleta"; // Boleta, Factura, NotaCredito, NotaDebito
     public string? Serie { get; set; }
     public string? Numero { get; set; }
     public string Estado { get; set; } = "Emitido";
@@ -212,4 +216,38 @@ public class Comprobante : BaseEntity
     /// <summary>Código de motivo: catálogo 09 (nota de crédito) o 10 (nota de débito).</summary>
     public string? CodigoMotivoNota { get; set; }
     public string? MotivoNota { get; set; }
+
+    /// <summary>
+    /// Líneas congeladas de la nota (solo en notas de crédito/débito). Guardan lo que fue al XML
+    /// para poder refirmar la nota sin recomputar; vacío en facturas y boletas.
+    /// </summary>
+    public ICollection<DetalleNota> DetallesNota { get; set; } = new List<DetalleNota>();
+}
+
+/// <summary>
+/// Línea congelada de una nota de crédito o débito. A diferencia de <see cref="DetalleVenta"/>
+/// no recalcula nada: guarda exactamente los montos que fueron al XML UBL, para poder volver a
+/// firmar la nota (tras un rechazo de SUNAT) con el mismo contenido.
+/// </summary>
+public class DetalleNota : BaseEntity
+{
+    /// <summary>La nota a la que pertenece la línea.</summary>
+    public Guid ComprobanteId { get; set; }
+    public Comprobante Comprobante { get; set; } = null!;
+
+    public int Orden { get; set; }
+    public string Descripcion { get; set; } = string.Empty;
+    public string? CodigoInterno { get; set; }
+    public string? CodigoProductoSunat { get; set; }
+
+    /// <summary>Unidad de medida SUNAT (catálogo 03): NIU para bienes, ZZ para servicios.</summary>
+    public string CodigoUnidad { get; set; } = "NIU";
+
+    public decimal Cantidad { get; set; }
+    public TipoAfectacionIgv TipoAfectacionIgv { get; set; } = TipoAfectacionIgv.Gravado;
+
+    /// <summary>Valor de venta de la línea, sin IGV.</summary>
+    public decimal ValorVenta { get; set; }
+    public decimal Igv { get; set; }
+    public decimal PorcentajeIgv { get; set; }
 }

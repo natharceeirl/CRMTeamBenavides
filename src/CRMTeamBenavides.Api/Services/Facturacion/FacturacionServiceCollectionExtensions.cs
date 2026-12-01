@@ -50,6 +50,10 @@ public static class FacturacionServiceCollectionExtensions
         services.AddScoped<IColaComprobantesService, ColaComprobantesService>();
         services.AddScoped<IResumenDiarioService, ResumenDiarioService>();
         services.AddScoped<IRegistroComprobanteElectronico, RegistroComprobanteElectronico>();
+
+        // Paso 5: notas de crédito/débito y comunicación de baja.
+        services.AddScoped<INotaElectronicaService, NotaElectronicaService>();
+        services.AddScoped<IComunicacionBajaService, ComunicacionBajaService>();
         services.AddHostedService<ColaComprobantesBackgroundService>();
         return services;
     }

@@ -6,7 +6,7 @@ namespace CRMTeamBenavides.Api.Services.Facturacion;
 
 public sealed record ComprobantePendienteSunat(
     Guid Id,
-    Guid VentaId,
+    Guid? VentaId,
     string Tipo,
     string? Serie,
     string? Numero,

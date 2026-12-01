@@ -188,7 +188,14 @@ public enum CondicionResumen
 /// </summary>
 public class ResumenDiario : BaseEntity
 {
-    /// <summary>RC-AAAAMMDD-n, con la fecha en que se genera el resumen.</summary>
+    /// <summary>
+    /// Discriminador del lote: <c>RC</c> (Resumen Diario de boletas, <c>SummaryDocuments</c>) o
+    /// <c>RA</c> (comunicación de baja de facturas, <c>VoidedDocuments</c>). Los dos van por
+    /// <c>sendSummary</c> y devuelven un ticket.
+    /// </summary>
+    public string Tipo { get; set; } = TipoLoteResumen.ResumenBoletas;
+
+    /// <summary>RC-AAAAMMDD-n (o RA-AAAAMMDD-n en una baja), con la fecha en que se genera.</summary>
     public string Identificador { get; set; } = string.Empty;
 
     /// <summary>Día (hora de Perú) en que se genera el resumen: va en el identificador.</summary>
@@ -226,6 +233,19 @@ public class ResumenDiarioDetalle : BaseEntity
 
     public int Linea { get; set; }
     public CondicionResumen Condicion { get; set; } = CondicionResumen.Adicionar;
+
+    /// <summary>
+    /// En una baja (RA): el motivo de la anulación que va en <c>sac:VoidReasonDescription</c>.
+    /// Null en un Resumen Diario de boletas (RC).
+    /// </summary>
+    public string? MotivoBaja { get; set; }
+}
+
+/// <summary>Valores del discriminador <see cref="ResumenDiario.Tipo"/> y del prefijo de su identificador.</summary>
+public static class TipoLoteResumen
+{
+    public const string ResumenBoletas = "RC";
+    public const string ComunicacionBaja = "RA";
 }
 
 /// <summary>

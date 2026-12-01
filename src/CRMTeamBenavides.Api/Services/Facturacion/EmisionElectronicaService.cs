@@ -72,17 +72,40 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
         _logger = logger;
     }
 
+    /// <summary>Tipos que se envían por <c>sendBill</c> (CDR síncrono): factura y notas.</summary>
+    internal static bool EsNota(string? tipo) =>
+        string.Equals(tipo, nameof(TipoComprobante.NotaCredito), StringComparison.OrdinalIgnoreCase)
+        || string.Equals(tipo, nameof(TipoComprobante.NotaDebito), StringComparison.OrdinalIgnoreCase);
+
     public async Task<ServiceResult<ResultadoEmision>> GenerarYFirmarAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
     {
+        var tipo = await _context.Comprobantes
+            .Where(c => c.Id == comprobanteId && c.Activo)
+            .Select(c => c.Tipo)
+            .FirstOrDefaultAsync(ct);
+        if (tipo is null)
+        {
+            return ServiceResult<ResultadoEmision>.NotFound();
+        }
+        if (EsNota(tipo))
+        {
+            return await GenerarYFirmarNotaAsync(comprobanteId, usuarioId, ct);
+        }
+
         var comprobante = await _context.Comprobantes
-            .Include(c => c.Venta).ThenInclude(v => v.Cliente)
-            .Include(c => c.Venta).ThenInclude(v => v.Detalles).ThenInclude(d => d.Producto)
-            .Include(c => c.Venta).ThenInclude(v => v.Detalles).ThenInclude(d => d.Servicio)
+            .Include(c => c.Venta).ThenInclude(v => v!.Cliente)
+            .Include(c => c.Venta).ThenInclude(v => v!.Detalles).ThenInclude(d => d.Producto)
+            .Include(c => c.Venta).ThenInclude(v => v!.Detalles).ThenInclude(d => d.Servicio)
             .FirstOrDefaultAsync(c => c.Id == comprobanteId && c.Activo, ct);
 
         if (comprobante is null)
         {
             return ServiceResult<ResultadoEmision>.NotFound();
+        }
+
+        if (comprobante.Venta is null)
+        {
+            return ServiceResult<ResultadoEmision>.Invalid("El comprobante no tiene una venta asociada.");
         }
 
         if (comprobante.Estado == "Anulado")
@@ -104,8 +127,8 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
 
         var mapeo = MapeadorDocumentoElectronico.Mapear(
             comprobante, emisor,
-            await DescripcionesOrigenAsync(comprobante.Venta, ct),
-            await SeriesPorLineaAsync(comprobante.Venta, ct));
+            await DescripcionesOrigenAsync(comprobante.Venta!, ct),
+            await SeriesPorLineaAsync(comprobante.Venta!, ct));
 
         if (!mapeo.EsValido)
         {
@@ -157,6 +180,84 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
 
         return ServiceResult<ResultadoEmision>.Success(new ResultadoEmision(
             comprobante.Id, nombre, comprobante.EstadoSunat, comprobante.HashFirma, null, null, []));
+    }
+
+    /// <summary>
+    /// Firma una nota de crédito o débito a partir de sus líneas congeladas y su comprobante
+    /// afectado. Se puede repetir mientras SUNAT no la haya aceptado (mismo serie-número).
+    /// </summary>
+    private async Task<ServiceResult<ResultadoEmision>> GenerarYFirmarNotaAsync(Guid comprobanteId, Guid? usuarioId, CancellationToken ct)
+    {
+        var nota = await _context.Comprobantes
+            .Include(c => c.ComprobanteAfectado)
+            .Include(c => c.DetallesNota)
+            .FirstOrDefaultAsync(c => c.Id == comprobanteId && c.Activo, ct);
+
+        if (nota is null)
+        {
+            return ServiceResult<ResultadoEmision>.NotFound();
+        }
+
+        if (!EstadosQuePermitenFirmar.Contains(nota.EstadoSunat))
+        {
+            return ServiceResult<ResultadoEmision>.Invalid(
+                $"La nota ya está en estado {nota.EstadoSunat} ante SUNAT y no se vuelve a firmar.");
+        }
+
+        var emisor = await _context.EmisoresElectronicos.FirstOrDefaultAsync(e => e.Activo, ct);
+        if (emisor is null)
+        {
+            return ServiceResult<ResultadoEmision>.Invalid("Falta configurar el emisor electrónico (RUC, dirección y certificado).");
+        }
+
+        var mapeo = MapeadorNotaElectronica.Mapear(nota, emisor);
+        if (!mapeo.EsValido)
+        {
+            return ServiceResult<ResultadoEmision>.Invalid(string.Join(" ", mapeo.Errores));
+        }
+
+        var documento = mapeo.Documento!;
+        XmlFirmado firmado;
+        try
+        {
+            using var certificado = _certificados.Obtener(emisor);
+            firmado = FirmadorXml.Firmar(GeneradorNota.Generar(documento), certificado, _settings.AlgoritmoFirma);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ServiceResult<ResultadoEmision>.Invalid(ex.Message);
+        }
+
+        var nombre = PaqueteSunat.NombreArchivo(documento.Emisor.Ruc, documento.CodigoTipoDocumento, documento.Serie, documento.Correlativo);
+        var carpeta = $"{documento.Emisor.Ruc}/{documento.FechaEmision:yyyy}/{documento.FechaEmision:MM}";
+        var archivo = await _almacenamiento.GuardarAsync($"{carpeta}/{nombre}.xml", firmado.Contenido, ct);
+
+        nota.Moneda = documento.Moneda;
+        nota.XmlRutaRelativa = archivo.RutaRelativa;
+        nota.XmlHashSha256 = archivo.HashSha256;
+        nota.HashFirma = firmado.DigestValue;
+        nota.EstadoSunat = EstadoSunat.Firmado;
+        nota.SunatCodigoRespuesta = null;
+        nota.SunatDescripcionRespuesta = null;
+        nota.CdrRutaRelativa = null;
+        nota.CdrHashSha256 = null;
+        nota.FechaModificacion = DateTime.UtcNow;
+        if (usuarioId.HasValue) nota.ModificadoPorId = usuarioId;
+
+        _auditoria.EncolarEventoEnTransaccion(usuarioId, EventoAuditoriaTipo.Modificacion, "Comprobante", nota.Id.ToString(), new
+        {
+            Accion = "FirmarNotaElectronica",
+            Numeracion = documento.Numeracion,
+            Motivo = documento.CodigoMotivo,
+            Afecta = documento.NumeracionAfectada,
+            Archivo = archivo.RutaRelativa,
+            archivo.HashSha256,
+            Total = documento.Totales.ImporteTotal
+        });
+        await _context.SaveChangesAsync(ct);
+
+        return ServiceResult<ResultadoEmision>.Success(new ResultadoEmision(
+            nota.Id, nombre, nota.EstadoSunat, nota.HashFirma, null, null, []));
     }
 
     public async Task<ServiceResult<ResultadoEmision>> EmitirAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
@@ -211,13 +312,15 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
             return ServiceResult<ResultadoEmision>.NotFound();
         }
 
-        var esFactura = string.Equals(comprobante.Tipo, nameof(TipoComprobante.Factura), StringComparison.OrdinalIgnoreCase);
+        // Factura y notas de crédito/débito van por sendBill (CDR síncrono) en cualquier modo.
+        var esSendBill = string.Equals(comprobante.Tipo, nameof(TipoComprobante.Factura), StringComparison.OrdinalIgnoreCase)
+            || EsNota(comprobante.Tipo);
         var esBoletaEnBeta = string.Equals(comprobante.Tipo, nameof(TipoComprobante.Boleta), StringComparison.OrdinalIgnoreCase)
             && string.Equals(_settings.Modo, FacturacionSettings.ModoBeta, StringComparison.OrdinalIgnoreCase);
-        if (!esFactura && !esBoletaEnBeta)
+        if (!esSendBill && !esBoletaEnBeta)
         {
             return ServiceResult<ResultadoEmision>.Invalid(
-                "Solo las facturas se envían una por una; las boletas van en el Resumen Diario.");
+                "Solo las facturas y las notas se envían una por una; las boletas van en el Resumen Diario.");
         }
 
         if (!EstadosQuePermitenEnviar.Contains(comprobante.EstadoSunat) || string.IsNullOrEmpty(comprobante.XmlRutaRelativa))
@@ -291,12 +394,12 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
 
         comprobante.EstadoSunat = estado.Value;
 
-        // D9: lo que SUNAT aceptó queda declarado.
-        if (InterpretacionRespuestaSunat.EsAceptado(resultado) && !comprobante.Venta.Declarada)
+        // D9: lo que SUNAT aceptó queda declarado. Una nota no tiene venta: no declara nada.
+        if (InterpretacionRespuestaSunat.EsAceptado(resultado) && comprobante.Venta is not null && !comprobante.Venta.Declarada)
         {
             comprobante.Venta.Declarada = true;
             comprobante.Venta.FechaModificacion = DateTime.UtcNow;
-            _auditoria.EncolarEventoEnTransaccion(usuarioId, EventoAuditoriaTipo.Modificacion, "Venta", comprobante.VentaId.ToString(), new
+            _auditoria.EncolarEventoEnTransaccion(usuarioId, EventoAuditoriaTipo.Modificacion, "Venta", comprobante.VentaId!.Value.ToString(), new
             {
                 VentaId = comprobante.VentaId,
                 Campo = "Declarada",

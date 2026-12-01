@@ -76,10 +76,10 @@ public static class GeneradorUbl
         }
     }
 
-    private static XElement Leyenda(string codigo, string texto) =>
+    internal static XElement Leyenda(string codigo, string texto) =>
         new(Cbc + "Note", new XAttribute("languageLocaleID", codigo), texto);
 
-    private static XElement FirmaReferencia(EmisorDocumento emisor) =>
+    internal static XElement FirmaReferencia(EmisorDocumento emisor) =>
         new(Cac + "Signature",
             new XElement(Cbc + "ID", emisor.Ruc),
             new XElement(Cac + "SignatoryParty",
@@ -88,7 +88,7 @@ public static class GeneradorUbl
             new XElement(Cac + "DigitalSignatureAttachment",
                 new XElement(Cac + "ExternalReference", new XElement(Cbc + "URI", "#" + IdFirma))));
 
-    private static XElement Proveedor(EmisorDocumento emisor)
+    internal static XElement Proveedor(EmisorDocumento emisor)
     {
         var direccion = new XElement(Cac + "RegistrationAddress");
         if (!string.IsNullOrWhiteSpace(emisor.Ubigeo))
@@ -118,7 +118,7 @@ public static class GeneradorUbl
         return new XElement(Cac + "AccountingSupplierParty", party);
     }
 
-    private static XElement Cliente(ReceptorDocumento receptor)
+    internal static XElement Cliente(ReceptorDocumento receptor)
     {
         var entidad = new XElement(Cac + "PartyLegalEntity",
             new XElement(Cbc + "RegistrationName", receptor.RazonSocial));
@@ -136,7 +136,7 @@ public static class GeneradorUbl
                 entidad));
     }
 
-    private static XElement TotalImpuestos(TotalesDocumento totales, string moneda)
+    internal static XElement TotalImpuestos(TotalesDocumento totales, string moneda)
     {
         var total = new XElement(Cac + "TaxTotal", Monto("TaxAmount", totales.Igv, moneda));
 
@@ -167,7 +167,7 @@ public static class GeneradorUbl
             Monto("TaxAmount", impuesto, moneda),
             new XElement(Cac + "TaxCategory", EsquemaTributo(tributo)));
 
-    private static XElement EsquemaTributo(CatalogosSunat.Tributo tributo) =>
+    internal static XElement EsquemaTributo(CatalogosSunat.Tributo tributo) =>
         new(Cac + "TaxScheme",
             new XElement(Cbc + "ID", tributo.Codigo),
             new XElement(Cbc + "Name", tributo.Nombre),
@@ -220,20 +220,20 @@ public static class GeneradorUbl
         yield return new XElement(Cbc + "PriceTypeCode", tipoPrecio);
     }
 
-    private static XElement Monto(string nombre, decimal monto, string moneda) =>
+    internal static XElement Monto(string nombre, decimal monto, string moneda) =>
         new(Cbc + nombre, new XAttribute("currencyID", moneda), Dos(monto));
 
-    private static string Dos(decimal valor) =>
+    internal static string Dos(decimal valor) =>
         decimal.Round(valor, 2, MidpointRounding.AwayFromZero).ToString("0.00", CultureInfo.InvariantCulture);
 
-    private static string Decimal10(decimal valor) =>
+    internal static string Decimal10(decimal valor) =>
         decimal.Round(valor, 10, MidpointRounding.AwayFromZero).ToString("0.00########", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Pasa el XML a <see cref="XmlDocument"/> conservando los espacios: la firma se calcula
     /// sobre este documento y cualquier cambio de formato después de firmar la invalida.
     /// </summary>
-    private static XmlDocument ADocumentoXml(XDocument documento)
+    internal static XmlDocument ADocumentoXml(XDocument documento)
     {
         using var memoria = new MemoryStream();
         var ajustes = new XmlWriterSettings

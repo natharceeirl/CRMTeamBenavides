@@ -73,6 +73,48 @@ public static class CatalogosSunat
         _ => throw new ArgumentOutOfRangeException(nameof(afectacion), afectacion, null)
     };
 
+    // --- Catálogo 09: tipo de nota de crédito (motivos soportados; descuentos 04/05/08/09
+    //     y corrección de crédito 13 quedan fuera hasta que el cliente los pida) ---
+    public const string NcAnulacionOperacion = "01";
+    public const string NcAnulacionPorErrorRuc = "02";
+    public const string NcDevolucionTotal = "06";
+    public const string NcDevolucionPorItem = "07";
+
+    /// <summary>Motivos de nota de crédito soportados, con su descripción por defecto.</summary>
+    public static readonly IReadOnlyDictionary<string, string> MotivosNotaCredito = new Dictionary<string, string>
+    {
+        [NcAnulacionOperacion] = "ANULACION DE LA OPERACION",
+        [NcAnulacionPorErrorRuc] = "ANULACION POR ERROR EN EL RUC",
+        [NcDevolucionTotal] = "DEVOLUCION TOTAL",
+        [NcDevolucionPorItem] = "DEVOLUCION POR ITEM"
+    };
+
+    /// <summary>Motivos de nota de crédito que reponen la operación completa (todas las líneas).</summary>
+    public static bool EsNotaCreditoTotal(string codigoMotivo) =>
+        codigoMotivo is NcAnulacionOperacion or NcAnulacionPorErrorRuc or NcDevolucionTotal;
+
+    // --- Catálogo 10: tipo de nota de débito (motivos por monto soportados) ---
+    public const string NdInteresesPorMora = "01";
+    public const string NdAumentoEnElValor = "02";
+    public const string NdPenalidades = "03";
+
+    /// <summary>Motivos de nota de débito soportados, con su descripción por defecto.</summary>
+    public static readonly IReadOnlyDictionary<string, string> MotivosNotaDebito = new Dictionary<string, string>
+    {
+        [NdInteresesPorMora] = "INTERESES POR MORA",
+        [NdAumentoEnElValor] = "AUMENTO EN EL VALOR",
+        [NdPenalidades] = "PENALIDADES"
+    };
+
+    /// <summary>Descripción por defecto de un motivo, o null si el código no está soportado.</summary>
+    public static string? DescripcionMotivo(TipoComprobante tipoNota, string codigoMotivo)
+    {
+        var tabla = tipoNota == TipoComprobante.NotaCredito ? MotivosNotaCredito
+            : tipoNota == TipoComprobante.NotaDebito ? MotivosNotaDebito
+            : null;
+        return tabla is not null && tabla.TryGetValue(codigoMotivo, out var texto) ? texto : null;
+    }
+
     // --- Catálogo 16: tipo de precio ---
     public const string PrecioUnitarioConIgv = "01";
     public const string ValorReferencialGratuito = "02";

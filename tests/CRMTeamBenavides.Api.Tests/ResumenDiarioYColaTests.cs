@@ -93,8 +93,13 @@ public class ResumenDiarioYColaTests : IDisposable
     private ResumenDiarioService Resumenes() => new(_context, Almacenamiento, new CertificadoFijo(_pfx), new AvisosFacturacion(_context),
         Opciones, NullLogger<ResumenDiarioService>.Instance);
 
+    private NotaElectronicaService Notas() => new(_context, Emision(), Cola(), new SinAuditoria());
+
+    private ComunicacionBajaService Bajas() => new(_context, Almacenamiento, new CertificadoFijo(_pfx),
+        new SinAuditoria(), Opciones);
+
     private VentaService Ventas() => new(_context, new SinAuditoria(),
-        new RegistroComprobanteElectronico(_context, Emision(), Cola(), Opciones));
+        new RegistroComprobanteElectronico(_context, Emision(), Cola(), Notas(), Opciones));
 
     // --- Registro con emisión automática ---
 
@@ -490,24 +495,175 @@ public class ResumenDiarioYColaTests : IDisposable
     }
 
     [Fact]
-    public async Task Anular_AceptadaOEnResumen_SeBloquea()
+    public async Task Anular_FacturaAceptada_AnulaYEmiteNotaDeCredito()
     {
         await AgregarEmisorAsync();
         var factura = await AgregarVentaAsync(ClienteRuc());
         await Ventas().RegistrarComprobanteAsync(factura.Id, new RegistrarComprobanteRequest("Factura"));
-        await Cola().ProcesarLoteAsync();
+        await Cola().ProcesarLoteAsync(); // SUNAT (mock) acepta la factura
+
+        var resultado = await Ventas().AnularComprobanteAsync(factura.Id);
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        var original = await _context.Comprobantes.FirstAsync(c => c.Tipo == "Factura");
+        Assert.Equal("Anulado", original.Estado);
+        Assert.Equal(EstadoSunat.Aceptado, original.EstadoSunat); // el original sigue válido ante SUNAT
+
+        var nota = await _context.Comprobantes.Include(c => c.DetallesNota).FirstAsync(c => c.Tipo == "NotaCredito");
+        Assert.Equal(original.Id, nota.ComprobanteAfectadoId);
+        Assert.Null(nota.VentaId);
+        Assert.Equal(CatalogosSunat.NcAnulacionOperacion, nota.CodigoMotivoNota);
+        Assert.Equal(218m, nota.Total);
+        Assert.Equal(2, nota.DetallesNota.Count);
+        Assert.Equal(EstadoSunat.EnColaEnvio, nota.EstadoSunat);
+        Assert.NotNull(nota.XmlRutaRelativa);
+    }
+
+    [Fact]
+    public async Task Anular_BoletaEnResumen_SeBloquea()
+    {
+        await AgregarEmisorAsync();
         var boleta = await AgregarVentaAsync(ClienteDni());
         await Ventas().RegistrarComprobanteAsync(boleta.Id, new RegistrarComprobanteRequest("Boleta"));
         await Resumenes().ArmarPendientesAsync();
 
-        var aceptada = await Ventas().AnularComprobanteAsync(factura.Id);
         var enResumen = await Ventas().AnularComprobanteAsync(boleta.Id);
 
-        Assert.False(aceptada.IsSuccess);
-        Assert.Contains("nota de crédito", aceptada.Error);
         Assert.False(enResumen.IsSuccess);
         Assert.Contains("Resumen Diario", enResumen.Error);
         Assert.DoesNotContain(_context.Comprobantes, c => c.Estado == "Anulado");
+    }
+
+    // --- Notas de crédito / débito y comunicación de baja (Paso 5) ---
+
+    [Fact]
+    public async Task Nota_DevolucionTotal_SeEmiteFirmaYSunatAcepta()
+    {
+        await AgregarEmisorAsync();
+        var factura = await AgregarVentaAsync(ClienteRuc());
+        var comp = await Ventas().RegistrarComprobanteAsync(factura.Id, new RegistrarComprobanteRequest("Factura"));
+        await Cola().ProcesarLoteAsync(); // SUNAT (mock) acepta la factura
+
+        var res = await Notas().EmitirNotaAsync(comp.Data!.Id,
+            new EmitirNotaRequest(nameof(TipoComprobante.NotaCredito), CatalogosSunat.NcDevolucionTotal));
+
+        Assert.True(res.IsSuccess, res.Error);
+        Assert.Equal("FC01", res.Data!.Serie);
+        Assert.Equal(218m, res.Data.Total);
+
+        var nota = await _context.Comprobantes.Include(c => c.DetallesNota).FirstAsync(c => c.Tipo == "NotaCredito");
+        Assert.Null(nota.VentaId);
+        Assert.Equal(2, nota.DetallesNota.Count);
+        Assert.Equal(EstadoSunat.EnColaEnvio, nota.EstadoSunat);
+
+        await Cola().ProcesarLoteAsync(); // sendBill de la nota
+        await _context.Entry(nota).ReloadAsync();
+        Assert.Contains(nota.EstadoSunat, new[] { EstadoSunat.Aceptado, EstadoSunat.AceptadoConObservaciones });
+        Assert.NotNull(nota.CdrRutaRelativa);
+
+        // El comprobante afectado sigue válido (decisión 8).
+        var original = await _context.Comprobantes.FirstAsync(c => c.Tipo == "Factura");
+        Assert.Equal(EstadoSunat.Aceptado, original.EstadoSunat);
+        Assert.NotEqual("Anulado", original.Estado);
+    }
+
+    [Fact]
+    public async Task Nota_DevolucionPorItem_EscalaLaCantidad()
+    {
+        await AgregarEmisorAsync();
+        var factura = await AgregarVentaAsync(ClienteRuc());
+        var comp = await Ventas().RegistrarComprobanteAsync(factura.Id, new RegistrarComprobanteRequest("Factura"));
+        await Cola().ProcesarLoteAsync();
+
+        var repuesto = (await _context.Ventas.Include(v => v.Detalles).FirstAsync(v => v.Id == factura.Id))
+            .Detalles.First(d => d.TipoItem == TipoItemServicio.Repuesto); // 2 × S/ 50 + IGV
+
+        var res = await Notas().EmitirNotaAsync(comp.Data!.Id,
+            new EmitirNotaRequest(nameof(TipoComprobante.NotaCredito), CatalogosSunat.NcDevolucionPorItem,
+                Items: new[] { new ItemNotaCredito(repuesto.Id, 1) }));
+
+        Assert.True(res.IsSuccess, res.Error);
+        Assert.Equal(59m, res.Data!.Total); // 1 × 50 + 18%
+
+        var nota = await _context.Comprobantes.Include(c => c.DetallesNota).FirstAsync(c => c.Tipo == "NotaCredito");
+        var linea = Assert.Single(nota.DetallesNota);
+        Assert.Equal(1m, linea.Cantidad);
+        Assert.Equal(50m, linea.ValorVenta);
+        Assert.Equal(9m, linea.Igv);
+    }
+
+    [Fact]
+    public async Task Nota_Debito_PorMonto_UnaLineaConIgv()
+    {
+        await AgregarEmisorAsync();
+        var factura = await AgregarVentaAsync(ClienteRuc());
+        var comp = await Ventas().RegistrarComprobanteAsync(factura.Id, new RegistrarComprobanteRequest("Factura"));
+        await Cola().ProcesarLoteAsync();
+
+        var res = await Notas().EmitirNotaAsync(comp.Data!.Id,
+            new EmitirNotaRequest(nameof(TipoComprobante.NotaDebito), CatalogosSunat.NdInteresesPorMora, MontoDebito: 118m));
+
+        Assert.True(res.IsSuccess, res.Error);
+        Assert.Equal("FD01", res.Data!.Serie);
+        Assert.Equal(118m, res.Data.Total);
+
+        var nota = await _context.Comprobantes.Include(c => c.DetallesNota).FirstAsync(c => c.Tipo == "NotaDebito");
+        var linea = Assert.Single(nota.DetallesNota);
+        Assert.Equal(100m, linea.ValorVenta);
+        Assert.Equal(18m, linea.Igv);
+    }
+
+    [Fact]
+    public async Task Nota_SobreComprobanteNoAceptado_SeRechaza()
+    {
+        await AgregarEmisorAsync();
+        var factura = await AgregarVentaAsync(ClienteRuc());
+        var comp = await Ventas().RegistrarComprobanteAsync(factura.Id, new RegistrarComprobanteRequest("Factura"));
+        // No se procesa la cola: la factura sigue EnColaEnvio, no aceptada.
+
+        var res = await Notas().EmitirNotaAsync(comp.Data!.Id,
+            new EmitirNotaRequest(nameof(TipoComprobante.NotaCredito), CatalogosSunat.NcAnulacionOperacion));
+
+        Assert.False(res.IsSuccess);
+        Assert.Contains("aceptó", res.Error);
+    }
+
+    [Fact]
+    public async Task Baja_Factura_LaDejaDadaDeBaja()
+    {
+        await AgregarEmisorAsync();
+        var factura = await AgregarVentaAsync(ClienteRuc());
+        var comp = await Ventas().RegistrarComprobanteAsync(factura.Id, new RegistrarComprobanteRequest("Factura"));
+        await Cola().ProcesarLoteAsync();
+
+        var res = await Bajas().DarDeBajaAsync(comp.Data!.Id, "ERROR EN LA OPERACION");
+
+        Assert.True(res.IsSuccess, res.Error);
+        var original = await _context.Comprobantes.FirstAsync(c => c.Tipo == "Factura");
+        Assert.Equal(EstadoSunat.BajaSolicitada, original.EstadoSunat);
+        var resumen = await _context.ResumenesDiarios.FirstAsync(r => r.Tipo == TipoLoteResumen.ComunicacionBaja);
+        Assert.StartsWith("RA-", resumen.Identificador);
+
+        await Cola().ProcesarLoteAsync(); // sendSummary → ticket
+        await AdelantarTicketAsync();
+        await Cola().ProcesarLoteAsync(); // getStatus → CDR aceptado
+
+        await _context.Entry(original).ReloadAsync();
+        Assert.Equal(EstadoSunat.DadoDeBaja, original.EstadoSunat);
+        Assert.Equal("Anulado", original.Estado);
+    }
+
+    [Fact]
+    public async Task Baja_Boleta_SeRechaza()
+    {
+        await AgregarEmisorAsync();
+        var boleta = await AgregarVentaAsync(ClienteDni());
+        var comp = await Ventas().RegistrarComprobanteAsync(boleta.Id, new RegistrarComprobanteRequest("Boleta"));
+
+        var res = await Bajas().DarDeBajaAsync(comp.Data!.Id, "X");
+
+        Assert.False(res.IsSuccess);
+        Assert.Contains("factura", res.Error);
     }
 
     // --- Avisos y seguimiento ---

@@ -571,7 +571,7 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
 
-                    b.Property<Guid>("VentaId")
+                    b.Property<Guid?>("VentaId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("XmlHashSha256")
@@ -591,7 +591,8 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.HasIndex("OrdenServicioId");
 
                     b.HasIndex("VentaId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"VentaId\" IS NOT NULL");
 
                     b.HasIndex("Tipo", "Serie", "Numero")
                         .IsUnique()
@@ -930,6 +931,77 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.HasIndex("ProductoId");
 
                     b.ToTable("DetallesCompra", (string)null);
+                });
+
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.DetalleNota", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("Cantidad")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("CodigoInterno")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("CodigoProductoSunat")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("CodigoUnidad")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)");
+
+                    b.Property<Guid>("ComprobanteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CreadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaModificacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("Igv")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<Guid?>("ModificadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("PorcentajeIgv")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<int>("TipoAfectacionIgv")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("ValorVenta")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComprobanteId");
+
+                    b.ToTable("DetallesNota", (string)null);
                 });
 
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.DetallePedidoLima", b =>
@@ -2947,6 +3019,11 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
                     b.Property<string>("XmlHashSha256")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -2994,6 +3071,10 @@ namespace CRMTeamBenavides.Api.Migrations
 
                     b.Property<Guid?>("ModificadoPorId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("MotivoBaja")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<Guid>("ResumenDiarioId")
                         .HasColumnType("uuid");
@@ -3890,8 +3971,7 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.HasOne("CRMTeamBenavides.Domain.Entities.Venta", "Venta")
                         .WithOne("Comprobante")
                         .HasForeignKey("CRMTeamBenavides.Domain.Entities.Comprobante", "VentaId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("ComprobanteAfectado");
 
@@ -3957,6 +4037,17 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Navigation("Compra");
 
                     b.Navigation("Producto");
+                });
+
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.DetalleNota", b =>
+                {
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Comprobante", "Comprobante")
+                        .WithMany("DetallesNota")
+                        .HasForeignKey("ComprobanteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Comprobante");
                 });
 
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.DetallePedidoLima", b =>
@@ -4577,6 +4668,11 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Navigation("Detalles");
 
                     b.Navigation("Pagos");
+                });
+
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.Comprobante", b =>
+                {
+                    b.Navigation("DetallesNota");
                 });
 
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.ConversacionWhatsApp", b =>

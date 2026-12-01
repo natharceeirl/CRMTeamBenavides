@@ -130,6 +130,14 @@ public class YamahaSettings
     public DateTime? FechaInicioVehiculosUtc { get; set; }
 
     /// <summary>
+    /// D-04C (extractor de notas de crédito): cuando se proyecta a Yamaha la reversión de una venta
+    /// por una nota de crédito, indica si <c>NumeroComprobante</c> envía el número del comprobante
+    /// original (<c>true</c>, por defecto) o el de la propia nota de crédito (<c>false</c>). Es el
+    /// dato por cerrar con YMDP; por defecto usa el del original para que Yamaha empate la reversión.
+    /// </summary>
+    public bool NotaCreditoUsaNumeroOriginal { get; set; } = true;
+
+    /// <summary>
     /// Indica si la línea de negocio está habilitada en configuración.
     /// </summary>
     public bool EsLineaHabilitada(string lineaNegocio)

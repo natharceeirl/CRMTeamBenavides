@@ -19,7 +19,8 @@ public static class SeriesComprobanteSeeder
         (TipoComprobante.Factura, "F001", "Factura electrónica"),
         (TipoComprobante.Boleta, "B001", "Boleta de venta electrónica"),
         (TipoComprobante.NotaCredito, "FC01", "Nota de crédito electrónica (facturas)"),
-        (TipoComprobante.NotaCredito, "BC01", "Nota de crédito electrónica (boletas)")
+        (TipoComprobante.NotaCredito, "BC01", "Nota de crédito electrónica (boletas)"),
+        (TipoComprobante.NotaDebito, "FD01", "Nota de débito electrónica (facturas)")
     };
 
     public static async Task SeedAsync(ApplicationDbContext context)

@@ -67,8 +67,10 @@ public sealed class ColaComprobantesService(
 
     private Task ProcesarAsync(OutboxComprobante trabajo, CancellationToken ct) => trabajo.Operacion switch
     {
+        // Factura y notas de crédito/débito van por sendBill (ProcesarFacturaAsync).
         OperacionSunat.EnviarFactura => ProcesarFacturaAsync(trabajo, ct),
-        OperacionSunat.EnviarResumenBoletas => ProcesarEnvioResumenAsync(trabajo, ct),
+        // Resumen Diario de boletas (RC) y comunicación de baja (RA) van por sendSummary.
+        OperacionSunat.EnviarResumenBoletas or OperacionSunat.ComunicacionBaja => ProcesarEnvioResumenAsync(trabajo, ct),
         OperacionSunat.ConsultarTicket => ProcesarTicketAsync(trabajo, ct),
         OperacionSunat.ConsultarCdr => ProcesarCdrAsync(trabajo, ct),
         _ => FallarAsync(trabajo, $"Operación {trabajo.Operacion} no soportada.", ct)
@@ -107,8 +109,9 @@ public sealed class ColaComprobantesService(
 
             case EstadoSunat.Rechazado:
                 Completar(trabajo, $"{comprobante.SunatCodigoRespuesta}: {comprobante.SunatDescripcionRespuesta}");
+                var etiqueta = EmisionElectronicaService.EsNota(comprobante.Tipo) ? "Nota" : "Factura";
                 await avisos.AvisarGerenciaAsync(
-                    $"Factura {comprobante.Serie}-{comprobante.Numero} rechazada",
+                    $"{etiqueta} {comprobante.Serie}-{comprobante.Numero} rechazada",
                     $"SUNAT la rechazó ({comprobante.SunatCodigoRespuesta}): {comprobante.SunatDescripcionRespuesta}. Corrígela y vuelve a emitirla con el mismo número.",
                     nameof(Comprobante), comprobante.Id, $"sunat:rechazo:{comprobante.Id}:{comprobante.XmlHashSha256}", ct);
                 break;
@@ -249,32 +252,40 @@ public sealed class ColaComprobantesService(
     private void AplicarAceptacion(ResumenDiarioDetalle detalle, ResumenDiario resumen, ResultadoSunat resultado)
     {
         var comprobante = detalle.Comprobante;
-        comprobante.EstadoSunat = detalle.Condicion == CondicionResumen.Anular
+        var esBaja = detalle.Condicion == CondicionResumen.Anular;
+        comprobante.EstadoSunat = esBaja
             ? EstadoSunat.DadoDeBaja
             : InterpretacionRespuestaSunat.Estado(resultado)!.Value;
         comprobante.SunatCodigoRespuesta = resumen.SunatCodigoRespuesta;
         comprobante.SunatDescripcionRespuesta = resumen.SunatDescripcionRespuesta;
-        comprobante.CdrRutaRelativa = resumen.CdrRutaRelativa;
-        comprobante.CdrHashSha256 = resumen.CdrHashSha256;
         comprobante.FechaModificacion = DateTime.UtcNow;
 
-        if (detalle.Condicion != CondicionResumen.Anular)
+        if (esBaja)
         {
+            // Una factura dada de baja queda también anulada en el sistema. Su CDR original (el de
+            // la factura) se conserva; el de la baja queda guardado en el resumen RA.
+            comprobante.Estado = "Anulado";
+        }
+        else
+        {
+            // En un Resumen Diario (RC) el CDR del resumen vale como CDR de cada boleta.
+            comprobante.CdrRutaRelativa = resumen.CdrRutaRelativa;
+            comprobante.CdrHashSha256 = resumen.CdrHashSha256;
             Declarar(comprobante, resumen.Identificador);
         }
     }
 
-    /// <summary>D9: lo que SUNAT aceptó queda declarado.</summary>
+    /// <summary>D9: lo que SUNAT aceptó queda declarado. Una nota no tiene venta: no declara nada.</summary>
     private void Declarar(Comprobante comprobante, string? resumen = null)
     {
-        if (comprobante.Venta.Declarada)
+        if (comprobante.Venta is null || comprobante.Venta.Declarada)
         {
             return;
         }
 
         comprobante.Venta.Declarada = true;
         comprobante.Venta.FechaModificacion = DateTime.UtcNow;
-        auditoria.EncolarEventoEnTransaccion(null, EventoAuditoriaTipo.Modificacion, "Venta", comprobante.VentaId.ToString(), new
+        auditoria.EncolarEventoEnTransaccion(null, EventoAuditoriaTipo.Modificacion, "Venta", comprobante.VentaId!.Value.ToString(), new
         {
             VentaId = comprobante.VentaId,
             Campo = "Declarada",
@@ -303,9 +314,14 @@ public sealed class ColaComprobantesService(
         resumen.CdrHashSha256 = cdr.HashSha256;
     }
 
-    /// <summary>Un resumen rechazado deja todas sus boletas rechazadas; vuelven a un resumen al corregirlas y reemitirlas.</summary>
+    /// <summary>
+    /// Un Resumen Diario (RC) rechazado deja todas sus boletas rechazadas; vuelven a un resumen al
+    /// corregirlas y reemitirlas. Una comunicación de baja (RA) rechazada NO invalida la factura:
+    /// sigue vigente ante SUNAT (vuelve a Aceptado) y Gerencia decide si emite una nota de crédito.
+    /// </summary>
     private async Task RechazarResumenAsync(ResumenDiario resumen, RespuestaSunat respuesta, CancellationToken ct)
     {
+        var esBaja = resumen.Tipo == TipoLoteResumen.ComunicacionBaja;
         resumen.Estado = EstadoSunat.Rechazado;
         resumen.SunatCodigoRespuesta = Recortar(respuesta.Codigo, 10);
         resumen.SunatDescripcionRespuesta = Recortar(respuesta.Descripcion, 1000);
@@ -313,16 +329,28 @@ public sealed class ColaComprobantesService(
 
         foreach (var detalle in resumen.Detalles)
         {
-            detalle.Comprobante.EstadoSunat = EstadoSunat.Rechazado;
+            detalle.Comprobante.EstadoSunat = esBaja ? EstadoSunat.Aceptado : EstadoSunat.Rechazado;
             detalle.Comprobante.SunatCodigoRespuesta = resumen.SunatCodigoRespuesta;
-            detalle.Comprobante.SunatDescripcionRespuesta = Recortar($"Resumen {resumen.Identificador}: {respuesta.Descripcion}", 1000);
+            detalle.Comprobante.SunatDescripcionRespuesta = esBaja
+                ? Recortar($"Baja {resumen.Identificador} rechazada: {respuesta.Descripcion}. La factura sigue vigente.", 1000)
+                : Recortar($"Resumen {resumen.Identificador}: {respuesta.Descripcion}", 1000);
             detalle.Comprobante.FechaModificacion = DateTime.UtcNow;
         }
 
-        await avisos.AvisarGerenciaAsync(
-            $"Resumen {resumen.Identificador} rechazado",
-            $"SUNAT rechazó el resumen de {resumen.CantidadLineas} boletas ({respuesta.Codigo}): {respuesta.Descripcion}. Corrígelas y vuelve a emitirlas.",
-            nameof(ResumenDiario), resumen.Id, $"sunat:rechazo-rc:{resumen.Id}", ct);
+        if (esBaja)
+        {
+            await avisos.AvisarGerenciaAsync(
+                $"Comunicación de baja {resumen.Identificador} rechazada",
+                $"SUNAT rechazó la baja ({respuesta.Codigo}): {respuesta.Descripcion}. La(s) factura(s) siguen vigentes ante SUNAT; emite una nota de crédito si corresponde.",
+                nameof(ResumenDiario), resumen.Id, $"sunat:rechazo-ra:{resumen.Id}", ct);
+        }
+        else
+        {
+            await avisos.AvisarGerenciaAsync(
+                $"Resumen {resumen.Identificador} rechazado",
+                $"SUNAT rechazó el resumen de {resumen.CantidadLineas} boletas ({respuesta.Codigo}): {respuesta.Descripcion}. Corrígelas y vuelve a emitirlas.",
+                nameof(ResumenDiario), resumen.Id, $"sunat:rechazo-rc:{resumen.Id}", ct);
+        }
     }
 
     // --- CDR de un comprobante que respondió 1033 (getStatusCdr) ---
@@ -482,10 +510,10 @@ public sealed class ColaComprobantesService(
 
         var (titulo, entidad, entidadId) = trabajo.Operacion switch
         {
-            OperacionSunat.EnviarResumenBoletas or OperacionSunat.ConsultarTicket =>
-                ($"Resumen {trabajo.ReferenciaLote} sin respuesta de SUNAT", nameof(ResumenDiario), trabajo.ResumenDiarioId),
+            OperacionSunat.EnviarResumenBoletas or OperacionSunat.ComunicacionBaja or OperacionSunat.ConsultarTicket =>
+                ($"Lote {trabajo.ReferenciaLote} sin respuesta de SUNAT", nameof(ResumenDiario), trabajo.ResumenDiarioId),
             OperacionSunat.ConsultarCdr => ("CDR de SUNAT sin recuperar", nameof(Comprobante), trabajo.ComprobanteId),
-            _ => ("Factura sin respuesta de SUNAT", nameof(Comprobante), trabajo.ComprobanteId)
+            _ => ("Comprobante sin respuesta de SUNAT", nameof(Comprobante), trabajo.ComprobanteId)
         };
         await avisos.AvisarGerenciaAsync(titulo,
             $"Se agotaron los {trabajo.Intentos} intentos: {error}. Se puede reintentar desde «emitir».",

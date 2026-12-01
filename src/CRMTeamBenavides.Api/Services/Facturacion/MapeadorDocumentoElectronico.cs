@@ -34,7 +34,13 @@ public static partial class MapeadorDocumentoElectronico
         if (!Enum.TryParse<TipoComprobante>(comprobante.Tipo, ignoreCase: true, out var tipo) ||
             tipo is not (TipoComprobante.Factura or TipoComprobante.Boleta))
         {
-            errores.Add("Solo se emiten facturas y boletas por ahora; las notas de crédito y débito tienen su propio flujo.");
+            errores.Add("Solo se emiten facturas y boletas por aquí; las notas de crédito y débito tienen su propio flujo.");
+            return new Resultado(null, errores);
+        }
+
+        if (comprobante.Venta is null)
+        {
+            errores.Add("El comprobante no tiene una venta asociada.");
             return new Resultado(null, errores);
         }
 
@@ -97,7 +103,7 @@ public static partial class MapeadorDocumentoElectronico
         return new Resultado(documento, errores);
     }
 
-    private static void ValidarEmisor(EmisorElectronico emisor, List<string> errores)
+    internal static void ValidarEmisor(EmisorElectronico emisor, List<string> errores)
     {
         if (!Ruc().IsMatch(emisor.Ruc?.Trim() ?? string.Empty))
         {
@@ -169,7 +175,7 @@ public static partial class MapeadorDocumentoElectronico
     /// Valor de venta sin IGV, IGV y tasa de la línea, con los mismos montos que guardó la
     /// venta. En una gratuita, los referenciales: lo que se habría cobrado.
     /// </summary>
-    private static (decimal ValorVenta, decimal Igv, decimal Porcentaje) Montos(DetalleVenta detalle)
+    internal static (decimal ValorVenta, decimal Igv, decimal Porcentaje) Montos(DetalleVenta detalle)
     {
         if (detalle.TipoAfectacionIgv.EsGratuita())
         {
@@ -185,7 +191,7 @@ public static partial class MapeadorDocumentoElectronico
             : (detalle.Total, 0m, 0m);
     }
 
-    private static bool EsBien(DetalleVenta detalle) =>
+    internal static bool EsBien(DetalleVenta detalle) =>
         detalle.Producto is not null && detalle.TipoItem == TipoItemServicio.Repuesto;
 
     private static string Descripcion(

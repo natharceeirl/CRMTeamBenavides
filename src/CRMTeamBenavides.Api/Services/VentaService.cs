@@ -1218,6 +1218,20 @@ public class VentaService : IVentaService
 
         var estadoAnterior = venta.Estado.ToString();
 
+        // Facturación (decisión 25/09): no se anula mientras SUNAT procesa el comprobante; si no
+        // salió, sale de la cola; si SUNAT ya lo aceptó, la anulación emite una nota de crédito.
+        var comprobanteActivo = venta.Comprobante is { Activo: true } && venta.Comprobante.Estado != "Anulado";
+        var eraAceptada = comprobanteActivo && venta.Comprobante!.EstadoSunat
+            is EstadoSunat.Aceptado or EstadoSunat.AceptadoConObservaciones;
+        if (_registroElectronico is not null && comprobanteActivo)
+        {
+            var bloqueo = await _registroElectronico.PrepararAnulacionAsync(venta.Comprobante!);
+            if (bloqueo is not null)
+            {
+                return ServiceResult<VentaDetalleResponse>.Invalid(bloqueo);
+            }
+        }
+
         var solicitudesPendientes = await _context.SolicitudesAprobacion
             .Where(s => s.Entidad == "Venta" && s.EntidadId == venta.Id.ToString() && s.Estado == EstadoAprobacionGerencia.Pendiente && s.Activo)
             .ToListAsync();
@@ -1236,6 +1250,8 @@ public class VentaService : IVentaService
             venta.Estado            = EstadoVenta.Anulada;
             venta.FechaModificacion = DateTime.UtcNow;
 
+            RevertirPagos(venta);
+
             if (venta.Comprobante != null && venta.Comprobante.Estado != "Anulado")
             {
                 venta.Comprobante.Estado = "Anulado";
@@ -1243,6 +1259,8 @@ public class VentaService : IVentaService
             }
 
             await _context.SaveChangesAsync();
+
+            var notaError = await EmitirNotaAnulacionSiCorrespondeAsync(venta, eraAceptada, usuarioId);
 
             await _auditoriaService.RegistrarEventoAsync(
                 usuarioId,
@@ -1254,7 +1272,8 @@ public class VentaService : IVentaService
                     ValoresAnteriores = new { Estado = estadoAnterior },
                     ValoresNuevos = new { Estado = EstadoVenta.Anulada.ToString() },
                     Total = venta.Total,
-                    OrdenServicioId = venta.OrdenServicioId
+                    OrdenServicioId = venta.OrdenServicioId,
+                    NotaCreditoAnulacion = eraAceptada ? (notaError ?? "emitida") : null
                 });
 
             return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(venta));
@@ -1311,6 +1330,8 @@ public class VentaService : IVentaService
             venta.Estado            = EstadoVenta.Anulada;
             venta.FechaModificacion = DateTime.UtcNow;
 
+            RevertirPagos(venta);
+
             if (venta.Comprobante != null && venta.Comprobante.Estado != "Anulado")
             {
                 venta.Comprobante.Estado = "Anulado";
@@ -1319,6 +1340,10 @@ public class VentaService : IVentaService
 
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
+            // Se cierra la transacción de stock antes de la nota de crédito, que abre la suya propia.
+            await transaction.DisposeAsync();
+
+            var notaError = await EmitirNotaAnulacionSiCorrespondeAsync(venta, eraAceptada, usuarioId);
 
             await _auditoriaService.RegistrarEventoAsync(
                 usuarioId,
@@ -1330,7 +1355,8 @@ public class VentaService : IVentaService
                     ValoresAnteriores = new { Estado = estadoAnterior },
                     ValoresNuevos = new { Estado = EstadoVenta.Anulada.ToString() },
                     Total = venta.Total,
-                    OrdenServicioId = venta.OrdenServicioId
+                    OrdenServicioId = venta.OrdenServicioId,
+                    NotaCreditoAnulacion = eraAceptada ? (notaError ?? "emitida") : null
                 });
 
             return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(venta));
@@ -1568,13 +1594,27 @@ public class VentaService : IVentaService
             return ServiceResult<ComprobanteResponse>.Invalid("El comprobante ya se encuentra anulado.");
         }
 
+        var eraAceptada = venta.Comprobante.EstadoSunat
+            is EstadoSunat.Aceptado or EstadoSunat.AceptadoConObservaciones;
+
         if (_registroElectronico is not null)
         {
-            // Lo que SUNAT ya aceptó se anula con nota de crédito o baja; lo que no salió, sale de la cola.
+            // Si está en trámite en SUNAT se bloquea; si no salió, sale de la cola; si fue aceptado, se permite.
             var bloqueo = await _registroElectronico.PrepararAnulacionAsync(venta.Comprobante);
             if (bloqueo is not null)
             {
                 return ServiceResult<ComprobanteResponse>.Invalid(bloqueo);
+            }
+
+            // Lo que SUNAT aceptó se anula emitiendo una nota de crédito. Si no se puede emitir, no se anula.
+            if (eraAceptada)
+            {
+                var errorNota = await _registroElectronico.EmitirNotaAnulacionAsync(venta.Comprobante.Id, usuarioId);
+                if (errorNota is not null)
+                {
+                    return ServiceResult<ComprobanteResponse>.Invalid(
+                        $"No se pudo emitir la nota de crédito de anulación: {errorNota}");
+                }
             }
         }
 
@@ -1868,9 +1908,36 @@ public class VentaService : IVentaService
         ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation } pg
         && (pg.ConstraintName?.Contains("Tipo_Serie_Numero", StringComparison.Ordinal) ?? false);
 
+    /// <summary>
+    /// Revierte los pagos de una venta al anularla (decisión 25/09): los marca inactivos para que
+    /// salgan del saldo y de caja. Es reversible (borrado lógico) y queda en la auditoría.
+    /// </summary>
+    private static void RevertirPagos(Venta venta)
+    {
+        foreach (var pago in venta.Pagos.Where(p => p.Activo))
+        {
+            pago.Activo = false;
+            pago.FechaModificacion = DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>
+    /// Si el comprobante estaba aceptado por SUNAT, emite la nota de crédito de anulación. Devuelve
+    /// el error si no se pudo emitir (la venta ya quedó anulada), o null si se emitió o no aplicaba.
+    /// </summary>
+    private async Task<string?> EmitirNotaAnulacionSiCorrespondeAsync(Venta venta, bool eraAceptada, Guid? usuarioId)
+    {
+        if (!eraAceptada || _registroElectronico is null || venta.Comprobante is null)
+        {
+            return null;
+        }
+
+        return await _registroElectronico.EmitirNotaAnulacionAsync(venta.Comprobante.Id, usuarioId);
+    }
+
     private static ComprobanteResponse MapToComprobanteResponse(Comprobante c) => new(
         c.Id,
-        c.VentaId,
+        c.VentaId ?? Guid.Empty,
         c.Tipo,
         c.Serie,
         c.Numero,

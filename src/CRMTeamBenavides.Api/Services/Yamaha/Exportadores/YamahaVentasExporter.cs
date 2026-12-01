@@ -1,4 +1,6 @@
 using CRMTeamBenavides.Api.Features.Yamaha;
+using CRMTeamBenavides.Api.Services;
+using CRMTeamBenavides.Api.Services.Facturacion;
 using CRMTeamBenavides.Data;
 using CRMTeamBenavides.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -183,6 +185,21 @@ public sealed class YamahaVentasExporter : IYamahaVentasExporter
 
         observaciones.Add("D-02: Se excluyeron estrictamente ventas vinculadas a órdenes de taller (OrdenServicioId == null) para prevenir duplicidad con Servicio Técnico conforme a la decisión final de Yamaha v3.");
 
+        // D-04C: notas de crédito aceptadas que revierten una venta ya reportable, con montos negativos.
+        var (notasDtos, notasLeidas, notasObservaciones) = await ProyectarNotasCreditoAsync(
+            contexto, desdeUtc, hastaUtc.Value, cancellationToken);
+        if (notasDtos.Count > 0 || notasLeidas > 0)
+        {
+            dtosValidos.AddRange(notasDtos);
+            totalLeidas += notasLeidas;
+            totalValidos += notasDtos.Count;
+            foreach (var obs in notasObservaciones)
+            {
+                observaciones.Add(obs);
+            }
+            observaciones.Add($"D-04C: se proyectaron {notasDtos.Count} línea(s) de nota de crédito como reversión (montos negativos, TipoDocumentoVenta = 'NOTA DE CREDITO').");
+        }
+
         return new YamahaExportacionResultado<YamahaVentaV3Dto>(
             RegistrosValidos: dtosValidos,
             TotalEntidadesLeidas: totalLeidas,
@@ -192,5 +209,98 @@ public sealed class YamahaVentasExporter : IYamahaVentasExporter
             RangoDesdeUtc: desdeUtc,
             RangoHastaUtc: hastaUtc
         );
+    }
+
+    /// <summary>
+    /// D-04C: proyecta a Yamaha las notas de crédito que revierten una venta de mostrador ya
+    /// reportable. Solo reversiones totales (catálogo 09: 01, 02, 06): toma la venta afectada, la
+    /// mapea con el mismo clasificador y devuelve sus líneas con los montos y la cantidad en
+    /// negativo. El número que se envía (de la NC o del original) es configurable
+    /// (<see cref="YamahaSettings.NotaCreditoUsaNumeroOriginal"/>). Una nota parcial (07) no se
+    /// proyecta: su mapeo a Yamaha queda por acordar.
+    /// </summary>
+    private async Task<(List<YamahaVentaV3Dto> Dtos, int Leidas, List<string> Observaciones)> ProyectarNotasCreditoAsync(
+        YamahaPuntoVentaContexto contexto, DateTime? desdeUtc, DateTime hastaUtc, CancellationToken ct)
+    {
+        var dtos = new List<YamahaVentaV3Dto>();
+        var observaciones = new List<string>();
+
+        var query = _context.Comprobantes.AsNoTracking()
+            .Include(c => c.ComprobanteAfectado)
+            .Where(c => c.Activo
+                && c.Tipo == nameof(TipoComprobante.NotaCredito)
+                && c.Estado != "Anulado"
+                && (c.EstadoSunat == EstadoSunat.Aceptado || c.EstadoSunat == EstadoSunat.AceptadoConObservaciones)
+                && c.ComprobanteAfectado != null
+                && c.ComprobanteAfectado.VentaId != null);
+
+        if (desdeUtc.HasValue)
+        {
+            query = query.Where(c => c.FechaCreacion > desdeUtc.Value);
+        }
+        query = query.Where(c => c.FechaCreacion <= hastaUtc);
+
+        var notas = await query.OrderBy(c => c.FechaCreacion).ThenBy(c => c.Id).ToListAsync(ct);
+        if (notas.Count == 0)
+        {
+            return (dtos, 0, observaciones);
+        }
+
+        foreach (var nota in notas)
+        {
+            if (!CatalogosSunat.EsNotaCreditoTotal(nota.CodigoMotivoNota ?? string.Empty))
+            {
+                observaciones.Add($"Nota de crédito {nota.Serie}-{nota.Numero} (motivo {nota.CodigoMotivoNota}) no proyectada a Yamaha: la reversión parcial necesita el mapeo acordado con YMDP.");
+                continue;
+            }
+
+            var venta = await _context.Ventas.AsNoTracking()
+                .Include(v => v.Cliente)
+                .Include(v => v.Comprobante)
+                .Include(v => v.Detalles).ThenInclude(d => d.Producto)
+                .Include(v => v.OrdenServicio).ThenInclude(os => os!.Vehiculo)
+                .FirstOrDefaultAsync(v => v.Id == nota.ComprobanteAfectado!.VentaId!.Value, ct);
+
+            // Igual que el Servicio 1: solo ventas de mostrador confirmadas (las de taller van por Servicio 3).
+            if (venta is null || venta.OrdenServicioId != null || venta.Estado != EstadoVenta.Confirmada || venta.Comprobante is null)
+            {
+                continue;
+            }
+
+            var idsUnidades = venta.Detalles.SelectMany(d => d.UnidadesInventarioIds).Distinct().ToList();
+            var unidades = await _context.UnidadesInventario.AsNoTracking()
+                .Include(u => u.Producto)
+                .Include(u => u.Vehiculo)
+                .Where(u => idsUnidades.Contains(u.Id) || (u.VentaId.HasValue && u.VentaId.Value == venta.Id))
+                .ToListAsync(ct);
+            var dictUnidades = unidades.GroupBy(u => u.Id).ToDictionary(g => g.Key, g => g.First());
+
+            var mapeo = _mappingService.MapearLoteVentas(new[] { venta }, contexto, dictUnidades);
+            var numero = _settings.NotaCreditoUsaNumeroOriginal
+                ? $"{nota.ComprobanteAfectado!.Serie}-{nota.ComprobanteAfectado.Numero}"
+                : $"{nota.Serie}-{nota.Numero}";
+            var fecha = HoraPeru.DesdeUtc(nota.FechaCreacion).ToString("dd/MM/yyyy");
+
+            foreach (var dto in mapeo.DtosProyectados)
+            {
+                if (!_settings.EsLineaHabilitada(dto.LineaNegocio))
+                {
+                    continue;
+                }
+
+                dtos.Add(dto with
+                {
+                    TipoDocumentoVenta = YamahaV3Catalogos.DocumentoVentaNotaCredito,
+                    NumeroComprobante = numero,
+                    FechaFacturacion = fecha,
+                    MontoSinIGV = -dto.MontoSinIGV,
+                    MontoConIGV = -dto.MontoConIGV,
+                    PrecioFinal = -dto.PrecioFinal,
+                    CantidadVendida = -dto.CantidadVendida
+                });
+            }
+        }
+
+        return (dtos, notas.Count, observaciones);
     }
 }
