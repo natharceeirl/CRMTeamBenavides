@@ -93,6 +93,7 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
         }
 
         var comprobante = await _context.Comprobantes
+            .Include(c => c.Cuotas)
             .Include(c => c.Venta).ThenInclude(v => v!.Cliente)
             .Include(c => c.Venta).ThenInclude(v => v!.Detalles).ThenInclude(d => d.Producto)
             .Include(c => c.Venta).ThenInclude(v => v!.Detalles).ThenInclude(d => d.Servicio)

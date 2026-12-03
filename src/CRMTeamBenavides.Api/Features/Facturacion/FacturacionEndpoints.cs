@@ -3,6 +3,7 @@ using CRMTeamBenavides.Api.Configuration.Autorizacion;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Api.Services.Facturacion;
 using CRMTeamBenavides.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace CRMTeamBenavides.Api.Features.Facturacion;
 
@@ -30,6 +31,38 @@ public static class FacturacionEndpoints
         })
         .RequireAuthorization(PermisosDefinidos.ConfiguracionEditar)
         .WithName("EmitirComprobanteElectronico");
+
+        grupo.MapGet("/{id:guid}/xml", async (Guid id, ApplicationDbContext context, IAlmacenamientoComprobantes almacenamiento, CancellationToken ct) =>
+        {
+            var comprobante = await context.Comprobantes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id && c.Activo, ct);
+            if (comprobante is null || string.IsNullOrEmpty(comprobante.XmlRutaRelativa))
+            {
+                return Results.NotFound();
+            }
+
+            var bytes = await almacenamiento.LeerAsync(comprobante.XmlRutaRelativa, ct);
+            return bytes is null
+                ? Results.NotFound()
+                : Results.File(bytes, "application/xml", fileDownloadName: Path.GetFileName(comprobante.XmlRutaRelativa));
+        })
+        .RequireAuthorization(PermisosDefinidos.ConfiguracionEditar)
+        .WithName("DescargarXmlComprobante");
+
+        grupo.MapGet("/{id:guid}/cdr", async (Guid id, ApplicationDbContext context, IAlmacenamientoComprobantes almacenamiento, CancellationToken ct) =>
+        {
+            var comprobante = await context.Comprobantes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id && c.Activo, ct);
+            if (comprobante is null || string.IsNullOrEmpty(comprobante.CdrRutaRelativa))
+            {
+                return Results.NotFound();
+            }
+
+            var bytes = await almacenamiento.LeerAsync(comprobante.CdrRutaRelativa, ct);
+            return bytes is null
+                ? Results.NotFound()
+                : Results.File(bytes, "application/zip", fileDownloadName: Path.GetFileName(comprobante.CdrRutaRelativa));
+        })
+        .RequireAuthorization(PermisosDefinidos.ConfiguracionEditar)
+        .WithName("DescargarCdrComprobante");
 
         // Paso 5: emitir una nota de crédito/débito sobre el comprobante {id}. Solo Gerencia (ventas.anular).
         grupo.MapPost("/{id:guid}/notas", async (Guid id, EmitirNotaRequest request, ClaimsPrincipal usuario, INotaElectronicaService servicio, CancellationToken ct) =>
@@ -66,6 +99,19 @@ public static class FacturacionEndpoints
             .WithTags("Facturación electrónica")
             .RequireAuthorization(PermisosDefinidos.ConfiguracionEditar)
             .WithName("ListarPendientesSunat");
+
+        app.MapGet("/api/facturacion/detraccion-config", async (ApplicationDbContext context, CancellationToken ct) =>
+        {
+            var emisor = await context.EmisoresElectronicos.AsNoTracking().FirstOrDefaultAsync(e => e.Activo, ct);
+            return Results.Ok(new DetraccionConfigResponse(
+                emisor?.CuentaDetracciones,
+                emisor?.MedioPagoDetraccionCodigo ?? CatalogosSunat.DetraccionMedioPagoDefecto,
+                CatalogosSunat.DetraccionPorcentajeDefecto,
+                CatalogosSunat.DetraccionCodigoBienServicioDefecto));
+        })
+        .WithTags("Facturación electrónica")
+        .RequireAuthorization(PermisosDefinidos.VentasCrear)
+        .WithName("ObtenerDetraccionConfig");
     }
 
     private static Guid? UsuarioId(ClaimsPrincipal usuario)
@@ -77,3 +123,6 @@ public static class FacturacionEndpoints
 
 /// <summary>Cuerpo de la comunicación de baja: el motivo que va en <c>sac:VoidReasonDescription</c>.</summary>
 public sealed record ComunicacionBajaRequest(string Motivo);
+
+/// <summary>Datos de detracción del emisor para registrar un comprobante.</summary>
+public sealed record DetraccionConfigResponse(string? CuentaBanco, string MedioPagoCodigo, decimal Porcentaje, string CodigoBienServicio);

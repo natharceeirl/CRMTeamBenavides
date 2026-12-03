@@ -155,6 +155,7 @@ export const enlaces: EnlaceMenu[] = [
   { ruta: '/reportes', texto: 'Reportes', permiso: PERMISOS.reportesVerOperativos },
   { ruta: '/chatbot', texto: 'Chatbot', ...ACCESO_CHATBOT },
   { ruta: '/usuarios', texto: 'Usuarios', permiso: PERMISOS.usuariosVer },
+  { ruta: '/facturacion', texto: 'Facturación electrónica', permiso: PERMISOS.configuracionEditar },
   { ruta: '/auditoria', texto: 'Auditoría', permiso: PERMISOS.auditoriaVer },
   { ruta: '/configuracion', texto: 'Configuración', permiso: PERMISOS.configuracionEditar },
   { ruta: '/importaciones', texto: 'Importar datos', permiso: PERMISOS.configuracionEditar },

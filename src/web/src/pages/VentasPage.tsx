@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import dayjs, { type Dayjs } from 'dayjs'
-import { Button, DatePicker, Input, Popconfirm, Select, Space, Table, Tabs, Tag, type TableProps } from 'antd'
+import { Button, DatePicker, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, type TableProps } from 'antd'
 import { BarraSuperior } from '../components/BarraSuperior'
 import { AvisoError } from '../components/AvisoError'
 import { ModalVenta } from '../components/ModalVenta'
@@ -16,6 +16,7 @@ import {
   useAnularVenta,
   useActualizarDeclaracionVenta,
   useConfirmarVenta,
+  useRegistrarComprobante,
   useVentas,
   useVentasPendientesComprobante,
   type FiltroComprobante,
@@ -65,6 +66,8 @@ function EstadoVentaTag({ estadoId }: Readonly<{ estadoId: number }>) {
 const precioBloqueado = (venta: VentaResponse) =>
   venta.estadoAprobacionGerenciaId === GERENCIA.pendiente || venta.estadoAprobacionGerenciaId === GERENCIA.rechazado
 
+type ResultadoLote = { ventaId: string; estado: 'emitido' | 'fallido' | 'omitido'; mensaje?: string }
+
 export function VentasPage() {
   const [estado, setEstado] = useState<number>()
   const [clienteId, setClienteId] = useState<string>()
@@ -76,6 +79,11 @@ export function VentasPage() {
   const [errorDescarga, setErrorDescarga] = useState<unknown>(null)
   const [modalNueva, setModalNueva] = useState(false)
   const [ventaVista, setVentaVista] = useState<string | null>(null)
+  const [seleccion, setSeleccion] = useState<string[]>([])
+  const [lote, setLote] = useState<VentaResponse[] | null>(null)
+  const [tipoLote, setTipoLote] = useState<'Boleta' | 'Factura'>('Boleta')
+  const [emitiendoLote, setEmitiendoLote] = useState(false)
+  const [resultadosLote, setResultadosLote] = useState<ResultadoLote[] | null>(null)
 
   const { tienePermiso } = useSesion()
   const puedeVender = tienePermiso(PERMISOS.ventasCrear)
@@ -113,6 +121,33 @@ export function VentasPage() {
   const confirmar = useConfirmarVenta()
   const anular = useAnularVenta()
   const actualizarDeclaracion = useActualizarDeclaracionVenta()
+  const registrarComprobante = useRegistrarComprobante()
+
+  const abrirLote = () => {
+    setLote((sinComprobante.data ?? []).filter((venta) => seleccion.includes(venta.id)))
+    setTipoLote('Boleta')
+    setResultadosLote(null)
+  }
+  const emitirLote = async () => {
+    if (!puedeVender || !lote?.length || emitiendoLote) return
+    setEmitiendoLote(true)
+    const resultados: ResultadoLote[] = []
+    for (const venta of lote) {
+      if (precioBloqueado(venta)) {
+        resultados.push({ ventaId: venta.id, estado: 'omitido', mensaje: 'Precio pendiente o rechazado por Gerencia.' })
+        continue
+      }
+      try {
+        await registrarComprobante.mutateAsync({ ventaId: venta.id, datos: { tipo: tipoLote, condicionPago: 0, tieneDetraccion: false } })
+        resultados.push({ ventaId: venta.id, estado: 'emitido' })
+      } catch (error) {
+        resultados.push({ ventaId: venta.id, estado: 'fallido', mensaje: error instanceof Error ? error.message : 'Ocurrió un error inesperado.' })
+      }
+    }
+    setResultadosLote(resultados)
+    setSeleccion((actual) => actual.filter((id) => !resultados.some((r) => r.ventaId === id && r.estado === 'emitido')))
+    setEmitiendoLote(false)
+  }
 
   const columnas: TableProps<VentaResponse>['columns'] = [
     {
@@ -348,14 +383,24 @@ export function VentasPage() {
                 key: 'sin-comprobante',
                 label: `Sin comprobante${sinComprobante.data?.length ? ` (${sinComprobante.data.length})` : ''}`,
                 children: (
-                  <Table
-                    rowKey="id"
-                    columns={columnas}
-                    dataSource={sinComprobante.data ?? []}
-                    pagination={false}
-                    loading={sinComprobante.isPending}
-                    locale={{ emptyText: 'Todas las ventas confirmadas tienen comprobante' }}
-                  />
+                  <>
+                    <div className="acciones" style={{ marginBottom: 16 }}>
+                      <Button type="primary" disabled={!puedeVender || !seleccion.length} onClick={abrirLote}>Emitir comprobante</Button>
+                      {seleccion.length > 0 && <span>{seleccion.length} ventas seleccionadas</span>}
+                    </div>
+                    <Table
+                      rowKey="id"
+                      columns={columnas}
+                      dataSource={sinComprobante.data ?? []}
+                      rowSelection={puedeVender ? {
+                        selectedRowKeys: seleccion,
+                        onChange: (claves) => setSeleccion(claves.map(String)),
+                      } : undefined}
+                      pagination={false}
+                      loading={sinComprobante.isPending}
+                      locale={{ emptyText: 'Todas las ventas confirmadas tienen comprobante' }}
+                    />
+                  </>
                 ),
               },
             ]}
@@ -366,6 +411,32 @@ export function VentasPage() {
           </p>
         </section>
       </div>
+      <Modal title="Emitir comprobantes por lote" open={lote !== null}
+        onCancel={() => setLote(null)} onOk={() => { if (resultadosLote) setLote(null); else void emitirLote() }}
+        okText={resultadosLote ? 'Cerrar' : 'Emitir comprobantes'} cancelText="Cancelar"
+        confirmLoading={emitiendoLote} cancelButtonProps={{ disabled: emitiendoLote, style: resultadosLote ? { display: 'none' } : undefined }}
+        okButtonProps={{ disabled: !resultadosLote && !lote?.length }}
+        closable={!emitiendoLote} keyboard={!emitiendoLote} mask={{ closable: !emitiendoLote }} destroyOnHidden>
+        {resultadosLote ? (
+          <div role="status">
+            <p>{resultadosLote.filter((r) => r.estado === 'emitido').length} emitidos · {resultadosLote.filter((r) => r.estado === 'fallido').length} fallidos · {resultadosLote.filter((r) => r.estado === 'omitido').length} omitidos</p>
+            <ul>{resultadosLote.filter((r) => r.estado !== 'emitido').map((r) => (
+              <li key={r.ventaId}>{referenciaOrden(r.ventaId)} · {r.estado === 'omitido' ? 'Omitida' : 'Fallida'}: {r.mensaje}</li>
+            ))}</ul>
+          </div>
+        ) : (
+          <>
+            <p>Se registrará un comprobante electrónico (Contado, sin detracción) por cada una de las {lote?.length ?? 0} ventas seleccionadas.</p>
+            <p>Las facturas con detracción o crédito deben emitirse individualmente desde el detalle de la venta. Se omitirán las ventas con precio pendiente o rechazado por Gerencia.</p>
+            <Form layout="vertical" requiredMark={false}>
+              <Form.Item label="Tipo de comprobante del lote" htmlFor="lote-tipo">
+                <Select id="lote-tipo" value={tipoLote} onChange={setTipoLote} disabled={emitiendoLote}
+                  options={[{ value: 'Boleta', label: 'Boleta' }, { value: 'Factura', label: 'Factura' }]} />
+              </Form.Item>
+            </Form>
+          </>
+        )}
+      </Modal>
       <ModalVenta
         abierto={modalNueva}
         onCerrar={() => setModalNueva(false)}

@@ -62,6 +62,102 @@ public class FacturacionElectronicaTests
 
     // --- XML UBL 2.1 ---
 
+    [Theory]
+    [InlineData(TipoComprobante.Factura, "f73878ed53331d91e8d8e9bd77ec1f6c82bd8887746c85a4bad65039546c3874")]
+    [InlineData(TipoComprobante.Boleta, "51706057bde8024a937af293f7089ddb7a9babc44ed2093335c65e0488aca755")]
+    public void Invoice_ContadoSinDetraccion_ConservaXmlCompleto(TipoComprobante tipo, string hashEsperado)
+    {
+        var documento = Documento(Gravada(100m, 18m)) with
+        {
+            Tipo = tipo,
+            Serie = tipo == TipoComprobante.Factura ? "F001" : "B001"
+        };
+        var generado = GeneradorUbl.GenerarInvoice(documento);
+        var raiz = Parse(generado).Root!;
+        var formaPago = Assert.Single(raiz.Elements(Cac + "PaymentTerms"));
+
+        Assert.Equal(new[] { Cbc + "ID", Cbc + "PaymentMeansID" }, formaPago.Elements().Select(e => e.Name));
+        Assert.Equal("FormaPago", formaPago.Element(Cbc + "ID")!.Value);
+        Assert.Equal("Contado", formaPago.Element(Cbc + "PaymentMeansID")!.Value);
+        Assert.Empty(raiz.Elements(Cac + "PaymentMeans"));
+        Assert.DoesNotContain(raiz.Elements(Cbc + "Note"), n => n.Attribute("languageLocaleID")!.Value == "2006");
+        Assert.Equal("0101", raiz.Element(Cbc + "InvoiceTypeCode")!.Attribute("listID")!.Value);
+
+        // Huella del XML completo generado antes de incorporar detracción y crédito.
+        Assert.Equal(hashEsperado, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(generado.OuterXml))));
+    }
+
+    [Fact]
+    public void Invoice_Credito_EmiteMontoPendienteYDosCuotas()
+    {
+        var documento = Documento(Gravada(100m, 18m)) with
+        {
+            CondicionPago = CondicionPagoComprobante.Credito,
+            MontoNetoPendiente = 118m,
+            Cuotas = [new(1, 50m, new DateOnly(2026, 12, 30)), new(2, 68m, new DateOnly(2027, 1, 30))]
+        };
+
+        var raiz = Parse(GeneradorUbl.GenerarInvoice(documento)).Root!;
+        var terminos = raiz.Elements(Cac + "PaymentTerms").ToList();
+
+        Assert.Equal(new[] { "Credito", "Cuota001", "Cuota002" }, terminos.Select(t => t.Element(Cbc + "PaymentMeansID")!.Value));
+        Assert.All(terminos, t =>
+        {
+            Assert.Equal("FormaPago", t.Element(Cbc + "ID")!.Value);
+            Assert.Equal("PEN", t.Element(Cbc + "Amount")!.Attribute("currencyID")!.Value);
+        });
+        Assert.Equal(new[] { "118.00", "50.00", "68.00" }, terminos.Select(t => t.Element(Cbc + "Amount")!.Value));
+        Assert.Null(terminos[0].Element(Cbc + "PaymentDueDate"));
+        Assert.Equal("2026-12-30", terminos[1].Element(Cbc + "PaymentDueDate")!.Value);
+        Assert.Equal("2027-01-30", terminos[2].Element(Cbc + "PaymentDueDate")!.Value);
+        Assert.Empty(raiz.Elements(Cac + "PaymentMeans"));
+        Assert.DoesNotContain(raiz.Elements(Cbc + "Note"), n => n.Attribute("languageLocaleID")!.Value == "2006");
+    }
+
+    [Theory]
+    [InlineData(CondicionPagoComprobante.Contado)]
+    [InlineData(CondicionPagoComprobante.Credito)]
+    public void Invoice_Detraccion_EmiteOperacionLeyendaCuentaYTerminosEnOrden(CondicionPagoComprobante condicion)
+    {
+        var documento = Documento(Gravada(100m, 18m)) with
+        {
+            CodigoTipoOperacion = "1001",
+            Detraccion = new("020", 12m, 14.16m, "CUENTA-BN-DE-PRUEBA", "001"),
+            CondicionPago = condicion,
+            MontoNetoPendiente = condicion == CondicionPagoComprobante.Credito ? 103.84m : null,
+            Cuotas = condicion == CondicionPagoComprobante.Credito
+                ? [new(1, 50m, new DateOnly(2026, 12, 30)), new(2, 53.84m, new DateOnly(2027, 1, 30))] : []
+        };
+
+        var raiz = Parse(GeneradorUbl.GenerarInvoice(documento)).Root!;
+        Assert.Equal("1001", raiz.Element(Cbc + "InvoiceTypeCode")!.Attribute("listID")!.Value);
+        Assert.Equal("Operación sujeta a detracción", raiz.Elements(Cbc + "Note")
+            .Single(n => n.Attribute("languageLocaleID")!.Value == "2006").Value);
+
+        var medio = Assert.Single(raiz.Elements(Cac + "PaymentMeans"));
+        Assert.Equal("Detraccion", medio.Element(Cbc + "ID")!.Value);
+        Assert.Equal("001", medio.Element(Cbc + "PaymentMeansCode")!.Value);
+        Assert.Equal("CUENTA-BN-DE-PRUEBA", medio.Element(Cac + "PayeeFinancialAccount")!.Element(Cbc + "ID")!.Value);
+
+        var terminos = raiz.Elements(Cac + "PaymentTerms").ToList();
+        Assert.Equal(condicion == CondicionPagoComprobante.Credito ? 4 : 2, terminos.Count);
+        Assert.Equal("FormaPago", terminos[0].Element(Cbc + "ID")!.Value);
+        Assert.Equal(condicion.ToString(), terminos[0].Element(Cbc + "PaymentMeansID")!.Value);
+        if (condicion == CondicionPagoComprobante.Credito)
+        {
+            Assert.Equal("103.84", terminos[0].Element(Cbc + "Amount")!.Value);
+            Assert.Equal(new[] { "Cuota001", "Cuota002" }, terminos.Skip(1).Take(2).Select(t => t.Element(Cbc + "PaymentMeansID")!.Value));
+        }
+        Assert.Equal("Detraccion", terminos[^1].Element(Cbc + "ID")!.Value);
+        Assert.Equal("12.00", terminos[^1].Element(Cbc + "PaymentPercent")!.Value);
+        Assert.Equal("14.16", terminos[^1].Element(Cbc + "Amount")!.Value);
+        Assert.Equal("PEN", terminos[^1].Element(Cbc + "Amount")!.Attribute("currencyID")!.Value);
+
+        var bloquePago = raiz.Elements().SkipWhile(e => e.Name != Cac + "AccountingCustomerParty").Skip(1)
+            .TakeWhile(e => e.Name != Cac + "TaxTotal").ToList();
+        Assert.Equal(new[] { medio }.Concat(terminos), bloquePago);
+    }
+
     [Fact]
     public void Invoice_FacturaGravada_LlevaNumeracionTotalesYLeyenda()
     {

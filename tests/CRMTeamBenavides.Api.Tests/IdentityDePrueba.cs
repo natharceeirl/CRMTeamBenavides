@@ -31,7 +31,8 @@ internal sealed class IdentityDePrueba : IDisposable
         var nombreBase = Guid.NewGuid().ToString();
 
         servicios.AddLogging();
-        servicios.AddDataProtection();
+        // Las claves de estas pruebas viven en memoria, sin depender del perfil de Windows.
+        servicios.AddDataProtection().UseEphemeralDataProtectionProvider();
         servicios.AddSingleton<NotificacionesInterceptor>();
         servicios.AddDbContext<ApplicationDbContext>((sp, opciones) => opciones
             .UseInMemoryDatabase(nombreBase)

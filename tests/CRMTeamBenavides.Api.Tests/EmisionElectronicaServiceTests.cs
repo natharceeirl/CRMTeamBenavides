@@ -543,6 +543,197 @@ public class EmisionElectronicaServiceTests : IDisposable
         Assert.Equal("84.75", lineas[1].Element(GeneradorUbl.Cbc + "LineExtensionAmount")!.Value);
     }
 
+    [Fact]
+    public async Task Mapear_DetraccionYCredito_UsaDatosCongeladosYOrdenaCuotas()
+    {
+        await AgregarEmisorAsync();
+        var comprobante = await AgregarComprobanteAsync(TipoComprobante.Factura, "F003", ClienteRuc());
+        comprobante.TieneDetraccion = true;
+        comprobante.CodigoTipoOperacion = "0101";
+        comprobante.DetraccionCodigoBienServicio = "022";
+        comprobante.DetraccionPorcentaje = 10m;
+        comprobante.DetraccionMonto = 21.80m;
+        comprobante.DetraccionCuentaBanco = "CUENTA-BN-DE-PRUEBA";
+        comprobante.DetraccionMedioPagoCodigo = "003";
+        comprobante.CondicionPago = CondicionPagoComprobante.Credito;
+        comprobante.MontoNetoPendiente = 196.20m;
+        comprobante.Cuotas =
+        [
+            new() { Numero = 2, Monto = 100m, FechaVencimiento = new DateOnly(2027, 1, 30) },
+            new() { Numero = 1, Monto = 96.20m, FechaVencimiento = new DateOnly(2026, 12, 30) }
+        ];
+        _context.AddRange(comprobante.Cuotas);
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+        var guardado = await _context.Comprobantes.Include(c => c.Cuotas)
+            .Include(c => c.Venta).ThenInclude(v => v!.Cliente)
+            .Include(c => c.Venta).ThenInclude(v => v!.Detalles).ThenInclude(d => d.Producto)
+            .SingleAsync(c => c.Id == comprobante.Id);
+        var emisor = await _context.EmisoresElectronicos.SingleAsync();
+
+        var resultado = MapeadorDocumentoElectronico.Mapear(guardado, emisor);
+
+        Assert.True(resultado.EsValido, string.Join(" ", resultado.Errores));
+        var documento = resultado.Documento!;
+        Assert.Equal("1001", documento.CodigoTipoOperacion);
+        Assert.Equal(new DetraccionDocumento("022", 10m, 21.80m, "CUENTA-BN-DE-PRUEBA", "003"), documento.Detraccion);
+        Assert.Equal(CondicionPagoComprobante.Credito, documento.CondicionPago);
+        Assert.Equal(196.20m, documento.MontoNetoPendiente);
+        Assert.Equal(new[] { new CuotaDocumento(1, 96.20m, new DateOnly(2026, 12, 30)),
+            new CuotaDocumento(2, 100m, new DateOnly(2027, 1, 30)) }, documento.Cuotas);
+
+        emisor.CuentaDetracciones = "OTRA-CUENTA-DE-PRUEBA";
+        emisor.MedioPagoDetraccionCodigo = "001";
+        var repetido = MapeadorDocumentoElectronico.Mapear(guardado, emisor);
+        Assert.True(repetido.EsValido);
+        Assert.Equal(GeneradorUbl.GenerarInvoice(documento).OuterXml,
+            GeneradorUbl.GenerarInvoice(repetido.Documento!).OuterXml);
+    }
+
+    [Fact]
+    public async Task Mapear_Detraccion_UsaCatalogosPorDefectoParaCamposNulos()
+    {
+        await AgregarEmisorAsync();
+        var comprobante = await AgregarComprobanteAsync(TipoComprobante.Factura, "F003", ClienteRuc());
+        comprobante.TieneDetraccion = true;
+        comprobante.DetraccionCuentaBanco = "CUENTA-BN-DE-PRUEBA";
+
+        var resultado = MapeadorDocumentoElectronico.Mapear(comprobante, await _context.EmisoresElectronicos.SingleAsync());
+
+        Assert.True(resultado.EsValido, string.Join(" ", resultado.Errores));
+        Assert.Equal(new DetraccionDocumento("020", 12m, 0m, "CUENTA-BN-DE-PRUEBA", "001"), resultado.Documento!.Detraccion);
+    }
+
+    [Theory]
+    [InlineData(TipoComprobante.Factura)]
+    [InlineData(TipoComprobante.Boleta)]
+    public async Task Mapear_ContadoSinDetraccion_AdmiteBorradorSinCuotas(TipoComprobante tipo)
+    {
+        await AgregarEmisorAsync();
+        var comprobante = await AgregarComprobanteAsync(tipo, tipo == TipoComprobante.Factura ? "F003" : "B003",
+            tipo == TipoComprobante.Factura ? ClienteRuc() : ClienteDni());
+
+        var resultado = MapeadorDocumentoElectronico.Mapear(comprobante, await _context.EmisoresElectronicos.SingleAsync());
+
+        Assert.True(resultado.EsValido, string.Join(" ", resultado.Errores));
+        Assert.Empty(resultado.Errores);
+        Assert.Equal("0101", resultado.Documento!.CodigoTipoOperacion);
+        Assert.Equal(CondicionPagoComprobante.Contado, resultado.Documento.CondicionPago);
+        Assert.Null(resultado.Documento.Detraccion);
+        Assert.Null(resultado.Documento.MontoNetoPendiente);
+        Assert.Empty(resultado.Documento.Cuotas);
+    }
+
+    [Theory]
+    [InlineData(TipoComprobante.Boleta, "CUENTA-BN-DE-PRUEBA", "solo se permite en facturas")]
+    [InlineData(TipoComprobante.Factura, null, "Falta la cuenta de detracción del Banco de la Nación")]
+    [InlineData(TipoComprobante.Factura, "   ", "Falta la cuenta de detracción del Banco de la Nación")]
+    public async Task Mapear_Detraccion_RequiereFacturaYCuenta(TipoComprobante tipo, string? cuenta, string error)
+    {
+        await AgregarEmisorAsync();
+        var comprobante = await AgregarComprobanteAsync(tipo, tipo == TipoComprobante.Factura ? "F003" : "B003",
+            tipo == TipoComprobante.Factura ? ClienteRuc() : ClienteDni());
+        comprobante.TieneDetraccion = true;
+        comprobante.DetraccionCuentaBanco = cuenta;
+
+        var resultado = MapeadorDocumentoElectronico.Mapear(comprobante, await _context.EmisoresElectronicos.SingleAsync());
+
+        Assert.False(resultado.EsValido);
+        Assert.Contains(resultado.Errores, e => e.Contains(error));
+    }
+
+    [Theory]
+    [InlineData(0, 1, false, "mayor que cero")]
+    [InlineData(-100, 1, false, "mayor que cero")]
+    [InlineData(21800, 0, false, "posterior a la fecha de emisión")]
+    [InlineData(21800, -1, false, "posterior a la fecha de emisión")]
+    [InlineData(21798, 1, false, "suma de las cuotas")]
+    [InlineData(21802, 1, false, "suma de las cuotas")]
+    [InlineData(21800, 1, true, "al menos una cuota")]
+    public async Task Mapear_Credito_RechazaCuotasInvalidas(int centimos, int dias, bool sinCuotas, string error)
+    {
+        await AgregarEmisorAsync();
+        var comprobante = await AgregarComprobanteAsync(TipoComprobante.Factura, "F003", ClienteRuc());
+        comprobante.CondicionPago = CondicionPagoComprobante.Credito;
+        if (!sinCuotas)
+        {
+            comprobante.Cuotas.Add(new CuotaComprobante
+            {
+                Numero = 1, Monto = centimos / 100m,
+                FechaVencimiento = DateOnly.FromDateTime(HoraPeru.DesdeUtc(comprobante.FechaCreacion)).AddDays(dias)
+            });
+        }
+
+        var resultado = MapeadorDocumentoElectronico.Mapear(comprobante, await _context.EmisoresElectronicos.SingleAsync());
+
+        Assert.False(resultado.EsValido);
+        Assert.Contains(resultado.Errores, e => e.Contains(error));
+    }
+
+    [Theory]
+    [InlineData(false, -1)]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, -1)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    public async Task Mapear_CreditoSinMontoPendiente_CalculaNetoYToleraUnCentimo(bool detraccion, int diferenciaCentimos)
+    {
+        await AgregarEmisorAsync();
+        var comprobante = await AgregarComprobanteAsync(TipoComprobante.Factura, "F003", ClienteRuc());
+        comprobante.TieneDetraccion = detraccion;
+        comprobante.DetraccionCuentaBanco = detraccion ? "CUENTA-BN-DE-PRUEBA" : null;
+        comprobante.DetraccionMonto = detraccion ? 26.16m : null;
+        comprobante.CondicionPago = CondicionPagoComprobante.Credito;
+        var neto = comprobante.Total - (comprobante.DetraccionMonto ?? 0m);
+        comprobante.Cuotas.Add(new CuotaComprobante
+        {
+            Numero = 1, Monto = neto + diferenciaCentimos / 100m, FechaVencimiento = new DateOnly(2026, 12, 30)
+        });
+
+        var resultado = MapeadorDocumentoElectronico.Mapear(comprobante, await _context.EmisoresElectronicos.SingleAsync());
+
+        Assert.True(resultado.EsValido, string.Join(" ", resultado.Errores));
+        var xml = System.Xml.Linq.XDocument.Parse(GeneradorUbl.GenerarInvoice(resultado.Documento!).OuterXml);
+        Assert.Equal(GeneradorUbl.Dos(neto), xml.Root!.Elements(GeneradorUbl.Cac + "PaymentTerms").First()
+            .Element(GeneradorUbl.Cbc + "Amount")!.Value);
+    }
+
+    [Fact]
+    public async Task Firmar_DetraccionYCredito_RechazadoConservaXmlAunqueCambieEmisor()
+    {
+        await AgregarEmisorAsync();
+        var comprobante = await AgregarComprobanteAsync(TipoComprobante.Factura, "F003", ClienteRuc());
+        comprobante.TieneDetraccion = true;
+        comprobante.DetraccionMonto = 26.16m;
+        comprobante.DetraccionCuentaBanco = "CUENTA-BN-DE-PRUEBA";
+        comprobante.CondicionPago = CondicionPagoComprobante.Credito;
+        comprobante.MontoNetoPendiente = 191.84m;
+        comprobante.Cuotas.Add(new CuotaComprobante
+        {
+            Numero = 1, Monto = 191.84m, FechaVencimiento = new DateOnly(2026, 12, 1), Activo = true
+        });
+        _context.AddRange(comprobante.Cuotas);
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+        var servicio = Servicio();
+        var primeraFirma = await servicio.GenerarYFirmarAsync(comprobante.Id);
+        Assert.True(primeraFirma.IsSuccess, primeraFirma.Error);
+        var guardado = await _context.Comprobantes.SingleAsync(c => c.Id == comprobante.Id);
+        var xmlOriginal = await File.ReadAllBytesAsync(Path.Combine(_carpeta, guardado.XmlRutaRelativa!));
+        guardado.EstadoSunat = EstadoSunat.Rechazado;
+        var emisor = await _context.EmisoresElectronicos.SingleAsync();
+        emisor.CuentaDetracciones = "OTRA-CUENTA-DE-PRUEBA";
+        emisor.MedioPagoDetraccionCodigo = "003";
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var repetido = await servicio.GenerarYFirmarAsync(comprobante.Id);
+
+        Assert.True(repetido.IsSuccess, repetido.Error);
+        Assert.Equal(xmlOriginal, await File.ReadAllBytesAsync(Path.Combine(_carpeta, guardado.XmlRutaRelativa!)));
+    }
+
     // --- Datos ---
 
     private async Task AgregarEmisorAsync(

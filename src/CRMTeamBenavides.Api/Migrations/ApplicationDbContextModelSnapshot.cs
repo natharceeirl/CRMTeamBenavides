@@ -450,6 +450,10 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasMaxLength(2)
                         .HasColumnType("character varying(2)");
 
+                    b.Property<string>("CodigoTipoOperacion")
+                        .HasMaxLength(4)
+                        .HasColumnType("character varying(4)");
+
                     b.Property<Guid?>("ComprobanteAfectadoId")
                         .HasColumnType("uuid");
 
@@ -460,6 +464,26 @@ namespace CRMTeamBenavides.Api.Migrations
 
                     b.Property<Guid?>("CreadoPorId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("DetraccionCodigoBienServicio")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<string>("DetraccionCuentaBanco")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("DetraccionMedioPagoCodigo")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<decimal?>("DetraccionMonto")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<decimal?>("DetraccionPorcentaje")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
 
                     b.Property<string>("Estado")
                         .IsRequired()
@@ -492,6 +516,10 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasColumnType("character varying(3)");
 
                     b.Property<decimal>("MontoIgv")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<decimal?>("MontoNetoPendiente")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
 
@@ -558,6 +586,9 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Property<string>("SunatTicket")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<bool>("TieneDetraccion")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Tipo")
                         .IsRequired()
@@ -850,6 +881,47 @@ namespace CRMTeamBenavides.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("CorrelativosDiarios", (string)null);
+                });
+
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.CuotaComprobante", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("ComprobanteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CreadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaModificacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("FechaVencimiento")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("ModificadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Monto")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<int>("Numero")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComprobanteId");
+
+                    b.ToTable("CuotasComprobante", (string)null);
                 });
 
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.DetalleCompra", b =>
@@ -1340,6 +1412,10 @@ namespace CRMTeamBenavides.Api.Migrations
 
                     b.Property<DateTime?>("FechaModificacion")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MedioPagoDetraccionCodigo")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
 
                     b.Property<Guid?>("ModificadoPorId")
                         .HasColumnType("uuid");
@@ -4021,6 +4097,17 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Navigation("Cliente");
                 });
 
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.CuotaComprobante", b =>
+                {
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Comprobante", "Comprobante")
+                        .WithMany("Cuotas")
+                        .HasForeignKey("ComprobanteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Comprobante");
+                });
+
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.DetalleCompra", b =>
                 {
                     b.HasOne("CRMTeamBenavides.Domain.Entities.Compra", "Compra")
@@ -4672,6 +4759,8 @@ namespace CRMTeamBenavides.Api.Migrations
 
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.Comprobante", b =>
                 {
+                    b.Navigation("Cuotas");
+
                     b.Navigation("DetallesNota");
                 });
 

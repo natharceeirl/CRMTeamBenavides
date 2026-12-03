@@ -162,7 +162,7 @@ public class SerieComprobanteTests
     // --- Seeder ---
 
     [Fact]
-    public async Task Seeder_SiembraLasCuatroSeries_YBc01EsNotaDeCredito()
+    public async Task Seeder_SiembraLasSeisSeries03_ConNotasParaFacturasYBoletas()
     {
         using var context = CrearContexto();
 
@@ -172,11 +172,13 @@ public class SerieComprobanteTests
         var series = context.SeriesComprobante
             .Select(s => new { s.TipoComprobante, s.Serie })
             .ToList();
-        Assert.Equal(4, series.Count);
-        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.Factura && s.Serie == "F001");
-        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.Boleta && s.Serie == "B001");
-        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.NotaCredito && s.Serie == "FC01");
-        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.NotaCredito && s.Serie == "BC01");
+        Assert.Equal(6, series.Count);
+        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.Factura && s.Serie == "F003");
+        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.Boleta && s.Serie == "B003");
+        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.NotaCredito && s.Serie == "FC03");
+        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.NotaCredito && s.Serie == "BC03");
+        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.NotaDebito && s.Serie == "FD03");
+        Assert.Contains(series, s => s.TipoComprobante == TipoComprobante.NotaDebito && s.Serie == "BD03");
         Assert.All(context.SeriesComprobante, s => Assert.Equal(1, s.NumeroInicial));
     }
 
@@ -184,12 +186,12 @@ public class SerieComprobanteTests
     public async Task Seeder_ConComprobantesHeredados_NoReiniciaElCorrelativo()
     {
         using var context = CrearContexto();
-        AgregarComprobanteHeredado(context, "Boleta", "B001", "000050");
+        AgregarComprobanteHeredado(context, "Boleta", "B003", "000050");
         await context.SaveChangesAsync();
 
         await SeriesComprobanteSeeder.SeedAsync(context);
         var siguiente = await new SerieComprobanteService(context)
-            .ReservarSiguienteNumeroAsync(TipoComprobante.Boleta, "B001");
+            .ReservarSiguienteNumeroAsync(TipoComprobante.Boleta, "B003");
 
         Assert.Equal(51, siguiente);
     }
@@ -202,17 +204,17 @@ public class SerieComprobanteTests
         context.SeriesComprobante.Add(new SerieComprobante
         {
             TipoComprobante = TipoComprobante.Boleta,
-            Serie = "B001",
+            Serie = "B003",
             NumeroInicial = 1,
             UltimoNumero = 0,
             Activo = true
         });
-        AgregarComprobanteHeredado(context, "Boleta", "B001", "000050");
+        AgregarComprobanteHeredado(context, "Boleta", "B003", "000050");
         await context.SaveChangesAsync();
 
         await SeriesComprobanteSeeder.SeedAsync(context);
         var siguiente = await new SerieComprobanteService(context)
-            .ReservarSiguienteNumeroAsync(TipoComprobante.Boleta, "B001");
+            .ReservarSiguienteNumeroAsync(TipoComprobante.Boleta, "B003");
 
         Assert.Equal(51, siguiente);
     }
@@ -248,13 +250,13 @@ public class SerieComprobanteTests
         var venta2 = await AgregarVentaConfirmadaAsync(context);
 
         var manual = await service.RegistrarComprobanteAsync(
-            venta1.Id, new RegistrarComprobanteRequest("Boleta", Serie: "b001", Numero: "000100"));
+            venta1.Id, new RegistrarComprobanteRequest("Boleta", Serie: "b003", Numero: "000100"));
         var automatico = await service.RegistrarComprobanteAsync(
             venta2.Id, new RegistrarComprobanteRequest("Boleta"));
 
         Assert.True(manual.IsSuccess);
         Assert.True(automatico.IsSuccess);
-        Assert.Equal("B001", automatico.Data!.Serie);
+        Assert.Equal("B003", automatico.Data!.Serie);
         Assert.Equal("000101", automatico.Data.Numero);
     }
 
@@ -286,6 +288,139 @@ public class SerieComprobanteTests
         Assert.Equal("BV001", resultado.Data!.Serie);
         Assert.Equal("12", resultado.Data.Numero);
         Assert.Empty(context.SeriesComprobante);
+    }
+
+    [Theory]
+    [InlineData(false, CondicionPagoComprobante.Contado)]
+    [InlineData(true, CondicionPagoComprobante.Contado)]
+    [InlineData(false, CondicionPagoComprobante.Credito)]
+    [InlineData(true, CondicionPagoComprobante.Credito)]
+    public async Task RegistrarComprobante_GuardaSnapshotYCuotasYLosDevuelveAlConsultar(bool detraccion, CondicionPagoComprobante condicion)
+    {
+        using var context = CrearContextoConTransacciones();
+        var service = new VentaService(context, new SinAuditoria());
+        var venta = await AgregarVentaConfirmadaAsync(context);
+        context.EmisoresElectronicos.Add(new EmisorElectronico
+        {
+            CuentaDetracciones = "CUENTA-BN-DE-PRUEBA", MedioPagoDetraccionCodigo = "003", Activo = true
+        });
+        await context.SaveChangesAsync();
+        var montoDetraccion = detraccion ? 14.16m : 0m;
+        var neto = venta.Total - montoDetraccion;
+        var vencimiento = HoraPeru.Hoy().AddDays(30);
+        var cuotas = new CuotaComprobanteRequest[]
+        {
+            new(2, neto - 50m, vencimiento.AddMonths(1)), new(1, 50m, vencimiento)
+        };
+
+        var resultado = await service.RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
+            "Factura", TieneDetraccion: detraccion, CondicionPago: condicion, Cuotas: cuotas));
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        var respuesta = resultado.Data!;
+        Assert.Equal("F003", respuesta.Serie);
+        Assert.Equal(condicion.ToString(), respuesta.CondicionPago);
+        Assert.Equal(detraccion, respuesta.TieneDetraccion);
+        Assert.Equal(detraccion ? "1001" : "0101", respuesta.CodigoTipoOperacion);
+        Assert.Equal(detraccion ? 14.16m : (decimal?)null, respuesta.DetraccionMonto);
+        Assert.Equal(detraccion ? 12m : (decimal?)null, respuesta.DetraccionPorcentaje);
+        Assert.Equal(detraccion ? "CUENTA-BN-DE-PRUEBA" : null, respuesta.DetraccionCuentaBanco);
+        Assert.Equal(detraccion ? "003" : null, respuesta.DetraccionMedioPagoCodigo);
+        Assert.Equal(condicion == CondicionPagoComprobante.Credito ? neto : (decimal?)null, respuesta.MontoNetoPendiente);
+        var esperadas = condicion == CondicionPagoComprobante.Credito
+            ? cuotas.OrderBy(c => c.Numero).Select(c => new CuotaComprobanteResponse(c.Numero, c.Monto, c.FechaVencimiento)).ToArray()
+            : Array.Empty<CuotaComprobanteResponse>();
+        Assert.Equal(esperadas, respuesta.Cuotas);
+
+        var emisor = await context.EmisoresElectronicos.SingleAsync();
+        emisor.CuentaDetracciones = "OTRA-CUENTA-DE-PRUEBA";
+        emisor.MedioPagoDetraccionCodigo = "001";
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+        var guardado = await context.Comprobantes.AsNoTracking().Include(c => c.Cuotas).SingleAsync();
+        Assert.Equal(detraccion ? "020" : null, guardado.DetraccionCodigoBienServicio);
+        Assert.Equal(detraccion ? "CUENTA-BN-DE-PRUEBA" : null, guardado.DetraccionCuentaBanco);
+        Assert.Equal(detraccion ? "003" : null, guardado.DetraccionMedioPagoCodigo);
+        Assert.Equal(esperadas.Length, guardado.Cuotas.Count);
+        Assert.All(guardado.Cuotas, c =>
+        {
+            Assert.True(c.Activo);
+            Assert.Equal(guardado.FechaCreacion, c.FechaCreacion);
+            Assert.Equal(guardado.Id, c.ComprobanteId);
+        });
+        var consultado = await service.GetComprobanteAsync(venta.Id);
+        Assert.True(consultado.IsSuccess);
+        Assert.Equal(esperadas, consultado.Data!.Cuotas);
+        Assert.Equal(respuesta.DetraccionCuentaBanco, consultado.Data.DetraccionCuentaBanco);
+        context.ChangeTracker.Clear();
+        var detalle = await service.GetByIdAsync(venta.Id);
+        Assert.True(detalle.IsSuccess);
+        Assert.Equal(esperadas, detalle.Data!.Comprobante!.Cuotas);
+    }
+
+    [Theory]
+    [InlineData("Boleta", "CUENTA-BN-DE-PRUEBA", true, "solo se permite en facturas")]
+    [InlineData("Factura", null, true, "Configura la cuenta de detracción del emisor")]
+    [InlineData("Factura", "   ", true, "Configura la cuenta de detracción del emisor")]
+    [InlineData("Factura", "CUENTA-BN-DE-PRUEBA", false, "Configura la cuenta de detracción del emisor")]
+    public async Task RegistrarComprobante_Detraccion_RequiereFacturaYEmisorActivoConCuenta(
+        string tipo, string? cuenta, bool activo, string error)
+    {
+        using var context = CrearContextoConTransacciones();
+        var venta = await AgregarVentaConfirmadaAsync(context);
+        if (cuenta is not null)
+        {
+            context.EmisoresElectronicos.Add(new EmisorElectronico { CuentaDetracciones = cuenta, Activo = activo });
+            await context.SaveChangesAsync();
+        }
+
+        var resultado = await new VentaService(context, new SinAuditoria()).RegistrarComprobanteAsync(
+            venta.Id, new RegistrarComprobanteRequest(tipo, TieneDetraccion: true));
+
+        Assert.False(resultado.IsSuccess);
+        Assert.Contains(error, resultado.Error);
+        Assert.Empty(context.Comprobantes);
+        Assert.Empty(context.SeriesComprobante);
+    }
+
+    [Theory]
+    [InlineData(0, 1, false, "mayor que cero")]
+    [InlineData(-100, 1, false, "mayor que cero")]
+    [InlineData(11800, 0, false, "posterior a la fecha de emisión")]
+    [InlineData(11800, -1, false, "posterior a la fecha de emisión")]
+    [InlineData(11798, 1, false, "suma de las cuotas")]
+    [InlineData(11802, 1, false, "suma de las cuotas")]
+    [InlineData(11800, 1, true, "al menos una cuota")]
+    public async Task RegistrarComprobante_Credito_RechazaCuotasInvalidasSinConsumirCorrelativo(
+        int centimos, int dias, bool sinCuotas, string error)
+    {
+        using var context = CrearContextoConTransacciones();
+        var venta = await AgregarVentaConfirmadaAsync(context);
+        var cuotas = sinCuotas ? null : new CuotaComprobanteRequest[] { new(1, centimos / 100m, HoraPeru.Hoy().AddDays(dias)) };
+
+        var resultado = await new VentaService(context, new SinAuditoria()).RegistrarComprobanteAsync(
+            venta.Id, new RegistrarComprobanteRequest("Factura", CondicionPago: CondicionPagoComprobante.Credito, Cuotas: cuotas));
+
+        Assert.False(resultado.IsSuccess);
+        Assert.Contains(error, resultado.Error);
+        Assert.Empty(context.Comprobantes);
+        Assert.Empty(context.SeriesComprobante);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public async Task RegistrarComprobante_Credito_ToleraUnCentimo(int diferenciaCentimos)
+    {
+        using var context = CrearContextoConTransacciones();
+        var venta = await AgregarVentaConfirmadaAsync(context);
+        var cuotas = new CuotaComprobanteRequest[] { new(1, venta.Total + diferenciaCentimos / 100m, HoraPeru.Hoy().AddDays(1)) };
+
+        var resultado = await new VentaService(context, new SinAuditoria()).RegistrarComprobanteAsync(
+            venta.Id, new RegistrarComprobanteRequest("Factura", CondicionPago: CondicionPagoComprobante.Credito, Cuotas: cuotas));
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal(venta.Total, resultado.Data!.MontoNetoPendiente);
     }
 
     private sealed class SinAuditoria : IAuditoriaService

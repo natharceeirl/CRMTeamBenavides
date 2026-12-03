@@ -28,6 +28,7 @@ const VentasPage = pantalla(() => import('./pages/VentasPage'), 'VentasPage')
 const ReportesPage = pantalla(() => import('./pages/ReportesPage'), 'ReportesPage')
 const UsuariosPage = pantalla(() => import('./pages/UsuariosPage'), 'UsuariosPage')
 const ChatbotPage = pantalla(() => import('./pages/ChatbotPage'), 'ChatbotPage')
+const FacturacionPage = pantalla(() => import('./pages/FacturacionPage'), 'FacturacionPage')
 const AuditoriaPage = pantalla(() => import('./pages/AuditoriaPage'), 'AuditoriaPage')
 const CajaPage = pantalla(() => import('./pages/CajaPage'), 'CajaPage')
 const ConfiguracionPage = pantalla(() => import('./pages/ConfiguracionPage'), 'ConfiguracionPage')
@@ -120,6 +121,7 @@ export default function App() {
             <Route path="auditoria" element={<AuditoriaPage />} />
           </Route>
           <Route element={<RutaConPermiso permiso={PERMISOS.configuracionEditar} />}>
+            <Route path="facturacion" element={<FacturacionPage />} />
             <Route path="configuracion" element={<ConfiguracionPage />} />
             <Route path="importaciones" element={<ImportacionesPage />} />
           </Route>

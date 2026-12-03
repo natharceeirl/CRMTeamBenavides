@@ -1,4 +1,4 @@
-import { Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, type TableProps } from 'antd'
+import { Button, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, type TableProps } from 'antd'
 import { useState } from 'react'
 import { useSesion } from '../auth/sesion'
 import { PERMISOS } from '../auth/acceso'
@@ -12,7 +12,8 @@ import {
   useRegistrarComprobante,
   useVenta,
 } from '../api/ventas'
-import { tieneSaldo, useMetodosPago, useRegistrarPagoVenta } from '../api/pagos'
+import { tieneSaldo, useRegistrarPagoVenta } from '../api/pagos'
+import { rutaDescargaCdr, rutaDescargaXml, useComunicarBaja, useEmitirComprobante } from '../api/facturacion'
 import { GERENCIA, nombresGerencia } from '../api/ordenes'
 import { useConfiguracionEmpresa } from '../api/configuracion'
 import { etiquetaAfectacion, nombresTipoItem, type DetalleVentaResponse, type RegistrarComprobanteRequest } from '../api/tipos'
@@ -20,9 +21,14 @@ import { AvisoError } from './AvisoError'
 import { EtiquetaEstado, type TonoEstado } from './EtiquetaEstado'
 import { ModalEditarCotizacion, esVentaEditable } from './ModalEditarCotizacion'
 import { ModalRegistrarPago } from './ModalRegistrarPago'
+import { ModalNotaElectronica } from './ModalNotaElectronica'
+import { FormularioComprobante } from './FormularioComprobante'
+import { EstadoSunatTag } from './EstadoSunatTag'
 import { ResumenCobro } from './ResumenCobro'
 import { colores } from '../theme/tokens'
-import { fechaHora, importe, referenciaOrden, soles } from '../utils/formato'
+import { fechaDia, fechaHora, importe, referenciaOrden, soles } from '../utils/formato'
+import { descargarArchivo } from '../utils/descarga'
+import { dentroPlazoBaja, estadosAceptados, estadosConCdr, estadosConEmision } from '../utils/facturacion'
 import { htmlComprobante } from '../utils/comprobante'
 import { abrirDocumento } from '../utils/impresion'
 
@@ -88,26 +94,25 @@ const tonoGerencia: Record<number, TonoEstado> = {
   [GERENCIA.rechazado]: 'suave',
 }
 
-/** Catálogo cerrado: el tipo de comprobante no se escribe a mano. */
-const TIPOS_COMPROBANTE = [
-  { value: 'Boleta', label: 'Boleta' },
-  { value: 'Factura', label: 'Factura' },
-]
-
 export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props>) {
   const { tienePermiso } = useSesion()
   const puedeRegistrar = tienePermiso(PERMISOS.ventasCrear)
   const puedeAnular = tienePermiso(PERMISOS.ventasAnular)
   const puedeDeclarar = tienePermiso(PERMISOS.ventasDeclarar)
+  const puedeEmitir = tienePermiso(PERMISOS.configuracionEditar)
   const [mostrarForm, setMostrarForm] = useState(false)
   const [modalPago, setModalPago] = useState(false)
   const [editandoCotizacion, setEditandoCotizacion] = useState(false)
+  const [modalNota, setModalNota] = useState(false)
+  const [modalBaja, setModalBaja] = useState(false)
   const [errorImpresion, setErrorImpresion] = useState<unknown>(null)
-  const [formulario] = Form.useForm<RegistrarComprobanteRequest>()
+  const [errorDescarga, setErrorDescarga] = useState<unknown>(null)
+  const [formularioBaja] = Form.useForm<{ motivo: string }>()
   const venta = useVenta(abierto ? (ventaId ?? undefined) : undefined)
   const empresa = useConfiguracionEmpresa()
-  const metodos = useMetodosPago(abierto && mostrarForm)
   const registrar = useRegistrarComprobante()
+  const emitir = useEmitirComprobante()
+  const baja = useComunicarBaja()
   const anular = useAnularComprobante()
   const pagar = useRegistrarPagoVenta()
   const actualizarDeclaracion = useActualizarDeclaracionVenta()
@@ -117,9 +122,14 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
   const handleCerrar = () => {
     setMostrarForm(false)
     setEditandoCotizacion(false)
+    setModalNota(false)
+    setModalBaja(false)
     setErrorImpresion(null)
-    formulario.resetFields()
+    setErrorDescarga(null)
+    if (modalBaja) formularioBaja.resetFields()
     registrar.reset()
+    emitir.reset()
+    baja.reset()
     anular.reset()
     pagar.reset()
     onCerrar()
@@ -129,16 +139,27 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
     if (!ventaId) return
     await registrar.mutateAsync({
       ventaId,
-      datos: {
-        tipo: valores.tipo.trim(),
-        serie: valores.serie?.trim() || null,
-        numero: valores.numero?.trim() || null,
-        metodoPagoPrincipal: valores.metodoPagoPrincipal || null,
-        observaciones: valores.observaciones?.trim() || null,
-      },
+      datos: valores,
     })
     setMostrarForm(false)
-    formulario.resetFields()
+  }
+
+  const descargar = (formato: 'xml' | 'cdr') => {
+    const comprobante = datos?.comprobante
+    if (!comprobante) return
+    setErrorDescarga(null)
+    const ruta = formato === 'xml' ? rutaDescargaXml(comprobante.id) : rutaDescargaCdr(comprobante.id)
+    descargarArchivo(ruta, `${comprobante.serie}-${comprobante.numero}.${formato === 'xml' ? 'xml' : 'zip'}`).catch(setErrorDescarga)
+  }
+
+  const cerrarBaja = () => {
+    setModalBaja(false)
+    formularioBaja.resetFields()
+    baja.reset()
+  }
+  const enviarBaja = ({ motivo }: { motivo: string }) => {
+    if (!datos?.comprobante) return
+    baja.mutate({ id: datos.comprobante.id, motivo: motivo.trim() }, { onSuccess: cerrarBaja })
   }
 
   const handleAnular = async () => {
@@ -158,6 +179,8 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
   // Con un precio pendiente o rechazado, el backend no deja confirmar ni registrar el comprobante.
   const bloqueadaPorPrecio = aprobacion === GERENCIA.pendiente || aprobacion === GERENCIA.rechazado
   const puedeEditarCotizacion = Boolean(datos) && puedeRegistrar && esVentaEditable(datos!)
+  const estadoSunat = datos?.comprobante?.estadoSunat
+  const aceptadoSunat = estadosAceptados.includes(estadoSunat ?? '')
 
   return (
     <Modal
@@ -170,7 +193,7 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
       width={820}
       destroyOnHidden
     >
-      <AvisoError error={venta.error ?? anular.error ?? errorImpresion} />
+      <AvisoError error={venta.error ?? anular.error ?? emitir.error ?? errorImpresion ?? errorDescarga} />
       {datos && (
         <>
           <table className="tabla-simple">
@@ -350,24 +373,55 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
                   >
                     {datos.comprobante.estado}
                   </Tag>
+                  {estadoSunat && (
+                    <Tooltip title={datos.comprobante.sunatDescripcion}>
+                      <span style={{ marginInlineStart: 8 }}>Estado SUNAT: <EstadoSunatTag estado={estadoSunat} /></span>
+                    </Tooltip>
+                  )}
                   {datos.comprobante.metodoPagoPrincipal && (
                     <div className="texto-secundario">Pago: {datos.comprobante.metodoPagoPrincipal}</div>
                   )}
+                  {datos.comprobante.tieneDetraccion && (
+                    <p className="texto-secundario">
+                      Operación sujeta a detracción · {datos.comprobante.detraccionPorcentaje}% · {soles(datos.comprobante.detraccionMonto ?? 0)} · cuenta {datos.comprobante.detraccionCuentaBanco}
+                    </p>
+                  )}
+                  {datos.comprobante.condicionPago === 'Credito' && Boolean(datos.comprobante.cuotas?.length) && (
+                    <Table rowKey="numero" size="small" pagination={false} dataSource={datos.comprobante.cuotas ?? []}
+                      columns={[
+                        { title: 'N°', dataIndex: 'numero' },
+                        { title: 'Monto', dataIndex: 'monto', render: (monto: number) => soles(monto) },
+                        { title: 'Vencimiento', dataIndex: 'fechaVencimiento', render: (fecha: string) => fechaDia(fecha) },
+                      ]} />
+                  )}
                 </div>
-                {puedeAnular && puedeAnularComprobante(datos.comprobante.estado) && (
-                  <Popconfirm
-                    title="¿Anular comprobante?"
-                    description="El comprobante quedará registrado administrativamente como Anulado."
-                    onConfirm={handleAnular}
-                    okText="Sí, anular"
-                    cancelText="Cancelar"
-                    okButtonProps={{ danger: true, loading: anular.isPending }}
-                  >
-                    <Button danger type="link" loading={anular.isPending}>
-                      Anular comprobante
-                    </Button>
-                  </Popconfirm>
-                )}
+                <Space wrap>
+                  {puedeEmitir && estadosConEmision.includes(estadoSunat ?? '') && (
+                    <Button loading={emitir.isPending} onClick={() => emitir.mutate(datos.comprobante!.id)}>Emitir / Reintentar SUNAT</Button>
+                  )}
+                  {estadoSunat && estadoSunat !== 'NoEnviado' && <Button type="link" onClick={() => descargar('xml')}>XML</Button>}
+                  {estadosConCdr.includes(estadoSunat ?? '') && <Button type="link" onClick={() => descargar('cdr')}>CDR</Button>}
+                  {puedeAnular && aceptadoSunat && <Button onClick={() => setModalNota(true)}>Emitir nota</Button>}
+                  {puedeAnular && aceptadoSunat && datos.comprobante.tipo === 'Factura' && dentroPlazoBaja(datos.comprobante.fechaCreacion) && (
+                    <Button onClick={() => setModalBaja(true)}>Comunicación de baja</Button>
+                  )}
+                  {puedeAnular && puedeAnularComprobante(datos.comprobante.estado) && (
+                    <Popconfirm
+                      title="¿Anular comprobante?"
+                      description={aceptadoSunat
+                        ? 'Anular emitirá automáticamente una Nota de Crédito (01) a SUNAT, repondrá el stock y revertirá los pagos registrados.'
+                        : 'El comprobante quedará registrado administrativamente como Anulado.'}
+                      onConfirm={handleAnular}
+                      okText="Sí, anular"
+                      cancelText="Cancelar"
+                      okButtonProps={{ danger: true, loading: anular.isPending }}
+                    >
+                      <Button danger type="link" loading={anular.isPending}>
+                        Anular comprobante
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </Space>
               </div>
             ) : (
               !mostrarForm && (
@@ -388,52 +442,34 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
                   border: `1px solid ${colores.neutro300}`,
                 }}
               >
-                <AvisoError error={registrar.error} />
-                <Form form={formulario} layout="vertical" requiredMark={false} onFinish={handleRegistrar}>
-                  <div className="formulario-grid">
-                    <Form.Item
-                      label="Tipo de comprobante"
-                      name="tipo"
-                      rules={[{ required: true, message: 'Elige el tipo de comprobante' }]}
-                    >
-                      <Select placeholder="Boleta o factura" options={TIPOS_COMPROBANTE} />
-                    </Form.Item>
-                    <Form.Item label="Método de pago principal" name="metodoPagoPrincipal">
-                      <Select
-                        allowClear
-                        loading={metodos.isPending}
-                        placeholder="El del pago más grande"
-                        options={(metodos.data ?? []).map((metodo) => ({ value: metodo.nombre, label: metodo.nombre }))}
-                      />
-                    </Form.Item>
-                    <Form.Item label="Serie" name="serie">
-                      <Input placeholder="Ej. B001" maxLength={10} />
-                    </Form.Item>
-                    <Form.Item label="Número" name="numero">
-                      <Input placeholder="Ej. 000124" maxLength={20} />
-                    </Form.Item>
-                    <Form.Item label="Observaciones" name="observaciones" className="ancho-completo">
-                      <Input.TextArea rows={2} maxLength={500} />
-                    </Form.Item>
-                  </div>
-                  <Space>
-                    <Button type="primary" htmlType="submit" loading={registrar.isPending}>
-                      Guardar comprobante
-                    </Button>
-                    <Button
-                      onClick={() => {
-                        setMostrarForm(false)
-                        formulario.resetFields()
-                        registrar.reset()
-                      }}
-                    >
-                      Cancelar
-                    </Button>
-                  </Space>
-                </Form>
+                <FormularioComprobante
+                  venta={datos}
+                  guardando={registrar.isPending}
+                  error={registrar.error}
+                  onRegistrar={handleRegistrar}
+                  onCancelar={() => { setMostrarForm(false); registrar.reset() }}
+                />
               </div>
             )}
           </section>
+
+          {datos.comprobante && modalNota && (
+            <ModalNotaElectronica comprobante={datos.comprobante} detalles={datos.detalles}
+              abierto={modalNota} onCerrar={() => setModalNota(false)} />
+          )}
+          {modalBaja && (
+            <Modal title="Comunicación de baja" open onCancel={cerrarBaja}
+              onOk={() => formularioBaja.submit()} okText="Comunicar baja" cancelText="Cancelar"
+              confirmLoading={baja.isPending} cancelButtonProps={{ disabled: baja.isPending }}
+              closable={!baja.isPending} keyboard={!baja.isPending} mask={{ closable: !baja.isPending }} destroyOnHidden>
+              <AvisoError error={baja.error} />
+              <Form form={formularioBaja} layout="vertical" requiredMark={false} onFinish={enviarBaja} initialValues={{ motivo: '' }}>
+                <Form.Item label="Motivo" name="motivo" rules={[{ required: true, whitespace: true, message: 'Ingresa el motivo de la baja.' }]}>
+                  <Input.TextArea rows={3} disabled={baja.isPending} />
+                </Form.Item>
+              </Form>
+            </Modal>
+          )}
 
           {editandoCotizacion && (
             <ModalEditarCotizacion venta={datos} onCerrar={() => setEditandoCotizacion(false)} />

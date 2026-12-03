@@ -63,6 +63,9 @@ public class EmisorElectronico : BaseEntity
     /// <summary>Cuenta de detracciones (Banco de la Nación), si aplica.</summary>
     public string? CuentaDetracciones { get; set; }
 
+    /// <summary>Código del medio de pago de la detracción (catálogo 59). "001" = depósito en cuenta.</summary>
+    public string? MedioPagoDetraccionCodigo { get; set; } = "001";
+
     /// <summary>Usuario SOL secundario (sin la clave; la clave va en user-secrets).</summary>
     public string? UsuarioSolPrincipal { get; set; }
 

@@ -45,7 +45,7 @@ public static class GeneradorUbl
             new XElement(Cbc + "IssueDate", doc.FechaEmision.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
             new XElement(Cbc + "IssueTime", doc.FechaEmision.ToString("HH:mm:ss", CultureInfo.InvariantCulture)),
             new XElement(Cbc + "InvoiceTypeCode",
-                new XAttribute("listID", CatalogosSunat.OperacionVentaInterna),
+                new XAttribute("listID", doc.CodigoTipoOperacion),
                 doc.CodigoTipoDocumento),
             Leyendas(doc, totales),
             new XElement(Cbc + "DocumentCurrencyCode", moneda),
@@ -53,9 +53,7 @@ public static class GeneradorUbl
             FirmaReferencia(doc.Emisor),
             Proveedor(doc.Emisor),
             Cliente(doc.Receptor),
-            new XElement(Cac + "PaymentTerms",
-                new XElement(Cbc + "ID", "FormaPago"),
-                new XElement(Cbc + "PaymentMeansID", "Contado")),
+            CondicionesPago(doc),
             TotalImpuestos(totales, moneda),
             new XElement(Cac + "LegalMonetaryTotal",
                 Monto("LineExtensionAmount", totales.ValorVenta, moneda),
@@ -73,6 +71,53 @@ public static class GeneradorUbl
         if (doc.Lineas.Any(l => l.EsGratuita))
         {
             yield return Leyenda(CatalogosSunat.LeyendaTransferenciaGratuita, CatalogosSunat.TextoTransferenciaGratuita);
+        }
+
+        if (doc.Detraccion is not null)
+        {
+            yield return Leyenda(CatalogosSunat.LeyendaDetraccion, CatalogosSunat.TextoDetraccion);
+        }
+    }
+
+    private static IEnumerable<XElement> CondicionesPago(DocumentoElectronico doc)
+    {
+        if (doc.Detraccion is { } detraccion)
+        {
+            yield return new XElement(Cac + "PaymentMeans",
+                new XElement(Cbc + "ID", CatalogosSunat.PaymentTermsDetraccion),
+                new XElement(Cbc + "PaymentMeansCode", detraccion.MedioPagoCodigo),
+                new XElement(Cac + "PayeeFinancialAccount", new XElement(Cbc + "ID", detraccion.CuentaBanco)));
+        }
+
+        if (doc.CondicionPago == Domain.Entities.CondicionPagoComprobante.Credito)
+        {
+            yield return new XElement(Cac + "PaymentTerms",
+                new XElement(Cbc + "ID", CatalogosSunat.PaymentTermsFormaPago),
+                new XElement(Cbc + "PaymentMeansID", CatalogosSunat.FormaPagoCredito),
+                Monto("Amount", doc.MontoNetoPendiente ?? (doc.Totales.ImporteTotal - (doc.Detraccion?.Monto ?? 0m)), doc.Moneda));
+
+            foreach (var cuota in doc.Cuotas)
+            {
+                yield return new XElement(Cac + "PaymentTerms",
+                    new XElement(Cbc + "ID", CatalogosSunat.PaymentTermsFormaPago),
+                    new XElement(Cbc + "PaymentMeansID", CatalogosSunat.PrefijoCuota + cuota.Numero.ToString("D3", CultureInfo.InvariantCulture)),
+                    Monto("Amount", cuota.Monto, doc.Moneda),
+                    new XElement(Cbc + "PaymentDueDate", cuota.FechaVencimiento.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+            }
+        }
+        else
+        {
+            yield return new XElement(Cac + "PaymentTerms",
+                new XElement(Cbc + "ID", CatalogosSunat.PaymentTermsFormaPago),
+                new XElement(Cbc + "PaymentMeansID", CatalogosSunat.FormaPagoContado));
+        }
+
+        if (doc.Detraccion is { } terminosDetraccion)
+        {
+            yield return new XElement(Cac + "PaymentTerms",
+                new XElement(Cbc + "ID", CatalogosSunat.PaymentTermsDetraccion),
+                new XElement(Cbc + "PaymentPercent", Dos(terminosDetraccion.Porcentaje)),
+                Monto("Amount", terminosDetraccion.Monto, doc.Moneda));
         }
     }
 

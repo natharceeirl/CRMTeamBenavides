@@ -17,7 +17,14 @@ describe('rutaDeNotificacion', () => {
   it('el cliente ve todo lo suyo en su portal', () => {
     expect(rutaDeNotificacion({ entidad: 'OrdenServicio', entidadId: id }, true)).toBe('/portal')
     expect(rutaDeNotificacion({ entidad: 'Cita', entidadId: id }, true)).toBe('/portal')
+    expect(rutaDeNotificacion({ entidad: 'Comprobante', entidadId: id }, true)).toBe('/portal')
+    expect(rutaDeNotificacion({ entidad: 'ResumenDiario', entidadId: id }, true)).toBe('/portal')
     expect(rutaDeNotificacion({ entidad: null, entidadId: null }, true)).toBe('/portal')
+  })
+
+  it('el personal revisa comprobantes y resúmenes SUNAT en facturación', () => {
+    expect(rutaDeNotificacion({ entidad: 'Comprobante', entidadId: id }, false)).toBe('/facturacion')
+    expect(rutaDeNotificacion({ entidad: 'ResumenDiario', entidadId: id }, false)).toBe('/facturacion')
   })
 
   it('una orden sin id lleva a la lista', () => {

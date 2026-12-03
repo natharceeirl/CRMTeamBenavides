@@ -217,11 +217,33 @@ public class Comprobante : BaseEntity
     public string? CodigoMotivoNota { get; set; }
     public string? MotivoNota { get; set; }
 
+    // --- Detracción (SPOT): se congela al emitir para re-firmar idéntico tras un rechazo ---
+    public bool TieneDetraccion { get; set; }
+    public string? CodigoTipoOperacion { get; set; }          // catálogo 51: "0101" venta interna, "1001" operación sujeta a detracción
+    public string? DetraccionCodigoBienServicio { get; set; } // catálogo 54: "020" (mantenimiento y reparación de bienes muebles)
+    public decimal? DetraccionPorcentaje { get; set; }        // p. ej. 12.00
+    public decimal? DetraccionMonto { get; set; }
+    public string? DetraccionCuentaBanco { get; set; }        // cuenta del Banco de la Nación, p. ej. "00101221911"
+    public string? DetraccionMedioPagoCodigo { get; set; }    // catálogo 59: "001" depósito en cuenta
+    // --- Crédito con cuotas ---
+    public decimal? MontoNetoPendiente { get; set; }          // total menos detracción, cuando CondicionPago = Credito
+    public ICollection<CuotaComprobante> Cuotas { get; set; } = new List<CuotaComprobante>();
+
     /// <summary>
     /// Líneas congeladas de la nota (solo en notas de crédito/débito). Guardan lo que fue al XML
     /// para poder refirmar la nota sin recomputar; vacío en facturas y boletas.
     /// </summary>
     public ICollection<DetalleNota> DetallesNota { get; set; } = new List<DetalleNota>();
+}
+
+/// <summary>Cuota de una factura al crédito (UBL PaymentTerms Cuota001, Cuota002…). Congelada con el comprobante.</summary>
+public class CuotaComprobante : BaseEntity
+{
+    public Guid ComprobanteId { get; set; }
+    public Comprobante Comprobante { get; set; } = null!;
+    public int Numero { get; set; }        // Numeración desde 1.
+    public decimal Monto { get; set; }
+    public DateOnly FechaVencimiento { get; set; }
 }
 
 /// <summary>

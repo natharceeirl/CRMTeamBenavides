@@ -82,7 +82,7 @@ public class VentaService : IVentaService
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
             .Include(v => v.OrdenServicio)
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
             .Include(v => v.Detalles.Where(d => d.Activo))
@@ -757,7 +757,7 @@ public class VentaService : IVentaService
             .Include(v => v.Cliente)
             .Include(v => v.Detalles.Where(d => d.Activo))
             .Include(v => v.Pagos.Where(p => p.Activo))
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .FirstOrDefaultAsync(v => v.Id == id && v.Activo);
 
         if (venta is null)
@@ -1200,7 +1200,7 @@ public class VentaService : IVentaService
     {
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
             .Include(v => v.Pagos.Where(p => p.Activo))
@@ -1371,7 +1371,7 @@ public class VentaService : IVentaService
     public async Task<ServiceResult<ComprobanteResponse>> GetComprobanteAsync(Guid ventaId, Guid? soloClienteId = null)
     {
         var venta = await _context.Ventas
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .FirstOrDefaultAsync(v => v.Id == ventaId && v.Activo);
 
         if (venta is null)
@@ -1405,7 +1405,7 @@ public class VentaService : IVentaService
         }
 
         var venta = await _context.Ventas
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Pagos.Where(p => p.Activo))
                 .ThenInclude(p => p.MetodoPago)
             .FirstOrDefaultAsync(v => v.Id == ventaId && v.Activo);
@@ -1443,7 +1443,7 @@ public class VentaService : IVentaService
         var metodoPrincipal = request.MetodoPagoPrincipal
             ?? venta.Pagos.OrderByDescending(p => p.Monto).FirstOrDefault()?.MetodoPago?.Nombre;
 
-        var serieDefecto = tipoEnum == TipoComprobante.Factura ? "F001" : "B001";
+        var serieDefecto = tipoEnum == TipoComprobante.Factura ? "F003" : "B003";
         var serieFinal = string.IsNullOrWhiteSpace(request.Serie) ? serieDefecto : request.Serie.Trim().ToUpperInvariant();
         var numeroManual = string.IsNullOrWhiteSpace(request.Numero) ? null : request.Numero.Trim();
 
@@ -1485,6 +1485,53 @@ public class VentaService : IVentaService
         await using var transaction = await _context.Database.BeginTransactionAsync();
         try
         {
+            var ahora = DateTime.UtcNow;
+            EmisorElectronico? emisor = null;
+            decimal? detraccionMonto = null;
+            if (request.TieneDetraccion)
+            {
+                if (tipoEnum != TipoComprobante.Factura)
+                {
+                    return ServiceResult<ComprobanteResponse>.Invalid("La detracción solo se permite en facturas.");
+                }
+
+                emisor = await _context.EmisoresElectronicos.AsNoTracking().FirstOrDefaultAsync(e => e.Activo);
+                if (string.IsNullOrWhiteSpace(emisor?.CuentaDetracciones))
+                {
+                    return ServiceResult<ComprobanteResponse>.Invalid(
+                        "Configura la cuenta de detracción del emisor antes de emitir una factura con detracción.");
+                }
+
+                detraccionMonto = decimal.Round(venta.Total * CatalogosSunat.DetraccionPorcentajeDefecto / 100m,
+                    2, MidpointRounding.AwayFromZero);
+            }
+
+            decimal? montoNetoPendiente = null;
+            if (request.CondicionPago == CondicionPagoComprobante.Credito)
+            {
+                if (request.Cuotas is null || request.Cuotas.Count == 0)
+                {
+                    return ServiceResult<ComprobanteResponse>.Invalid("El comprobante al crédito necesita al menos una cuota.");
+                }
+                if (request.Cuotas.Any(c => c.Monto <= 0m))
+                {
+                    return ServiceResult<ComprobanteResponse>.Invalid("El monto de cada cuota debe ser mayor que cero.");
+                }
+                var fechaEmision = DateOnly.FromDateTime(HoraPeru.DesdeUtc(ahora));
+                if (request.Cuotas.Any(c => c.FechaVencimiento <= fechaEmision))
+                {
+                    return ServiceResult<ComprobanteResponse>.Invalid(
+                        "El vencimiento de cada cuota debe ser posterior a la fecha de emisión.");
+                }
+
+                montoNetoPendiente = venta.Total - (detraccionMonto ?? 0m);
+                if (Math.Abs(request.Cuotas.Sum(c => c.Monto) - montoNetoPendiente.Value) > 0.01m)
+                {
+                    return ServiceResult<ComprobanteResponse>.Invalid(
+                        "La suma de las cuotas no coincide con el monto neto pendiente de pago.");
+                }
+            }
+
             // Correlativo con bloqueo de fila sobre SerieComprobante (nunca MAX()+1), dentro
             // de esta misma transacción de emisión. Un número escrito a mano sube el contador
             // para que la numeración automática no lo repita después.
@@ -1509,7 +1556,7 @@ public class VentaService : IVentaService
                 Numero               = numeroFinal,
                 Estado               = "Emitido",
                 Activo               = true,
-                FechaCreacion        = DateTime.UtcNow,
+                FechaCreacion        = ahora,
                 SubtotalGravado      = venta.SubtotalGravado,
                 SubtotalExonerado    = venta.SubtotalExonerado,
                 SubtotalInafecto     = venta.SubtotalInafecto,
@@ -1519,8 +1566,33 @@ public class VentaService : IVentaService
                 Total                = venta.Total,
                 MetodoPagoPrincipal  = metodoPrincipal,
                 Observaciones        = string.IsNullOrWhiteSpace(request.Observaciones) ? null : request.Observaciones.Trim(),
-                OrdenServicioId      = venta.OrdenServicioId
+                OrdenServicioId      = venta.OrdenServicioId,
+                TieneDetraccion      = request.TieneDetraccion,
+                CodigoTipoOperacion  = request.TieneDetraccion ? CatalogosSunat.OperacionSujetaDetraccion : CatalogosSunat.OperacionVentaInterna,
+                DetraccionCodigoBienServicio = request.TieneDetraccion ? CatalogosSunat.DetraccionCodigoBienServicioDefecto : null,
+                DetraccionPorcentaje = request.TieneDetraccion ? CatalogosSunat.DetraccionPorcentajeDefecto : null,
+                DetraccionMonto      = detraccionMonto,
+                DetraccionCuentaBanco = request.TieneDetraccion ? emisor!.CuentaDetracciones : null,
+                DetraccionMedioPagoCodigo = request.TieneDetraccion
+                    ? emisor!.MedioPagoDetraccionCodigo ?? CatalogosSunat.DetraccionMedioPagoDefecto : null,
+                CondicionPago        = request.CondicionPago,
+                MontoNetoPendiente   = montoNetoPendiente
             };
+
+            if (request.CondicionPago == CondicionPagoComprobante.Credito)
+            {
+                foreach (var cuota in request.Cuotas!)
+                {
+                    comprobante.Cuotas.Add(new CuotaComprobante
+                    {
+                        Numero = cuota.Numero,
+                        Monto = cuota.Monto,
+                        FechaVencimiento = cuota.FechaVencimiento,
+                        Activo = true,
+                        FechaCreacion = ahora
+                    });
+                }
+            }
 
             _context.Comprobantes.Add(comprobante);
 
@@ -1576,7 +1648,7 @@ public class VentaService : IVentaService
     public async Task<ServiceResult<ComprobanteResponse>> AnularComprobanteAsync(Guid ventaId, Guid? usuarioId = null)
     {
         var venta = await _context.Ventas
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .FirstOrDefaultAsync(v => v.Id == ventaId && v.Activo);
 
         if (venta is null)
@@ -1645,7 +1717,7 @@ public class VentaService : IVentaService
     {
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
             .Include(v => v.Pagos.Where(p => p.Activo))
@@ -1811,7 +1883,7 @@ public class VentaService : IVentaService
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
             .Include(v => v.OrdenServicio)
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
             .Include(v => v.Detalles.Where(d => d.Activo))
@@ -1879,7 +1951,7 @@ public class VentaService : IVentaService
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
             .Include(v => v.OrdenServicio)
-            .Include(v => v.Comprobante)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
             .Include(v => v.Detalles.Where(d => d.Activo))
@@ -1955,5 +2027,15 @@ public class VentaService : IVentaService
         c.OrdenServicioId,
         c.SubtotalGratuito,
         c.EstadoSunat.ToString(),
-        c.SunatDescripcionRespuesta);
+        c.SunatDescripcionRespuesta,
+        c.CondicionPago.ToString(),
+        c.TieneDetraccion,
+        c.DetraccionMonto,
+        c.DetraccionPorcentaje,
+        c.DetraccionCuentaBanco,
+        c.DetraccionMedioPagoCodigo,
+        c.CodigoTipoOperacion,
+        c.MontoNetoPendiente,
+        c.Cuotas.OrderBy(cuota => cuota.Numero)
+            .Select(cuota => new CuotaComprobanteResponse(cuota.Numero, cuota.Monto, cuota.FechaVencimiento)).ToList());
 }

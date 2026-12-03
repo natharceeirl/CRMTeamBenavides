@@ -253,6 +253,7 @@ export const TIPO_NOTIFICACION = {
   pedidoLimaRecibido: 3,
   citaConfirmada: 4,
   ordenAsignada: 5,
+  comprobanteSunat: 6,
 } as const
 
 // ---------------------------------------------------------------------------

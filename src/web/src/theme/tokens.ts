@@ -17,6 +17,8 @@ export const colores = {
   acento600: '#dd2b0f',
   acento700: '#ae1800',
   acento800: '#7c1405',
+  // Comprobantes aceptados por SUNAT: verde con contraste sobre blanco.
+  positivo600: '#237804',
   neutro100: '#f8f4f4',
   neutro300: '#d7d3d3',
   // Gris de atenuación de los gráficos: la serie que es contexto, no el dato.

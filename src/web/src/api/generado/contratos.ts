@@ -783,6 +783,9 @@ export type VentasResumenResponse = {
 
 // ── Dominio ─────────────────────────────────────────────────────────────────
 
+/** Contado = 0 · Credito = 1 */
+export type CondicionPagoComprobante = 0 | 1
+
 export type DireccionMensajeWhatsApp = 'Entrante' | 'Saliente'
 
 /** NoAplica = 0 · Pendiente = 1 · Aprobado = 2 · Rechazado = 3 */
@@ -860,14 +863,27 @@ export type TipoMensajeWhatsApp = 'Texto' | 'Imagen' | 'Documento' | 'Audio' | '
 /** Ingreso = 0 · Egreso = 1 */
 export type TipoMovimientoCaja = 0 | 1
 
-/** SolicitudAprobacion = 0 · PresupuestoEnviado = 1 · OrdenLista = 2 · PedidoLimaRecibido = 3 · CitaConfirmada = 4 · OrdenAsignada = 5 */
-export type TipoNotificacion = 0 | 1 | 2 | 3 | 4 | 5
+/** SolicitudAprobacion = 0 · PresupuestoEnviado = 1 · OrdenLista = 2 · PedidoLimaRecibido = 3 · CitaConfirmada = 4 · OrdenAsignada = 5 · ComprobanteSunat = 6 */
+export type TipoNotificacion = 0 | 1 | 2 | 3 | 4 | 5 | 6
 
 /** Repuesto = 0 · Vehiculo = 1 */
 export type TipoProducto = 0 | 1
 
 /** Motocicleta = 0 · Cuatrimoto = 1 · MotoAcuatica = 2 · Generador = 3 · Otro = 4 · MotorFueraDeBorda = 5 */
 export type TipoUnidad = 0 | 1 | 2 | 3 | 4 | 5
+
+// ── Facturacion ─────────────────────────────────────────────────────────────
+
+export type ComunicacionBajaRequest = {
+  motivo: string
+}
+
+export type DetraccionConfigResponse = {
+  cuentaBanco: string | null
+  medioPagoCodigo: string
+  porcentaje: number
+  codigoBienServicio: string
+}
 
 // ── Fotos ───────────────────────────────────────────────────────────────────
 
@@ -1975,6 +1991,17 @@ export type ComprobanteResponse = {
   observaciones: string | null
   ordenServicioId: string | null
   subtotalGratuito: number
+  estadoSunat: string | null
+  sunatDescripcion: string | null
+  condicionPago: string | null
+  tieneDetraccion: boolean
+  detraccionMonto: number | null
+  detraccionPorcentaje: number | null
+  detraccionCuentaBanco: string | null
+  detraccionMedioPagoCodigo: string | null
+  codigoTipoOperacion: string | null
+  montoNetoPendiente: number | null
+  cuotas: CuotaComprobanteResponse[] | null
 }
 
 export type CreateDetalleVentaRequest = {
@@ -1992,6 +2019,18 @@ export type CreateVentaRequest = {
   detalles?: CreateDetalleVentaRequest[] | null
   esCotizacion?: boolean
   reportarAYamaha?: boolean
+}
+
+export type CuotaComprobanteRequest = {
+  numero: number
+  monto: number
+  fechaVencimiento: string
+}
+
+export type CuotaComprobanteResponse = {
+  numero: number
+  monto: number
+  fechaVencimiento: string
 }
 
 export type DetalleVentaResponse = {
@@ -2048,6 +2087,9 @@ export type RegistrarComprobanteRequest = {
   numero?: string | null
   metodoPagoPrincipal?: string | null
   observaciones?: string | null
+  tieneDetraccion?: boolean
+  condicionPago?: CondicionPagoComprobante
+  cuotas?: CuotaComprobanteRequest[] | null
 }
 
 export type RegistrarPagoRequest = {

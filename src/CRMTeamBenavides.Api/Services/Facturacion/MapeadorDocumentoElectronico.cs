@@ -16,7 +16,7 @@ public static partial class MapeadorDocumentoElectronico
         public bool EsValido => Documento is not null && Errores.Count == 0;
     }
 
-    /// <param name="comprobante">Con <c>Venta.Cliente</c> y <c>Venta.Detalles</c> (con Producto y Servicio) cargados.</param>
+    /// <param name="comprobante">Con <c>Cuotas</c>, <c>Venta.Cliente</c> y <c>Venta.Detalles</c> (con Producto y Servicio) cargados.</param>
     /// <param name="descripcionesOrigen">Descripción escrita en la OS, por <c>DetalleServicioOrigenId</c>.</param>
     /// <param name="seriesPorLinea">Series (VIN) de las motos vendidas, por id de la línea.</param>
     public static Resultado Mapear(
@@ -62,9 +62,40 @@ public static partial class MapeadorDocumentoElectronico
             errores.Add($"La moneda {moneda} no está soportada.");
         }
 
+        if (comprobante.TieneDetraccion)
+        {
+            if (tipo != TipoComprobante.Factura)
+            {
+                errores.Add("La detracción solo se permite en facturas.");
+            }
+            if (string.IsNullOrWhiteSpace(comprobante.DetraccionCuentaBanco))
+            {
+                errores.Add("Falta la cuenta de detracción del Banco de la Nación");
+            }
+        }
+
+        var fechaEmision = HoraPeru.DesdeUtc(comprobante.FechaCreacion);
         if (comprobante.CondicionPago == CondicionPagoComprobante.Credito)
         {
-            errores.Add("La factura al crédito necesita sus cuotas (fecha y monto), que todavía no se registran.");
+            if (comprobante.Cuotas.Count == 0)
+            {
+                errores.Add("El comprobante al crédito necesita al menos una cuota.");
+            }
+            if (comprobante.Cuotas.Any(c => c.Monto <= 0m))
+            {
+                errores.Add("El monto de cada cuota debe ser mayor que cero.");
+            }
+            if (comprobante.Cuotas.Any(c => c.FechaVencimiento <= DateOnly.FromDateTime(fechaEmision)))
+            {
+                errores.Add("El vencimiento de cada cuota debe ser posterior a la fecha de emisión.");
+            }
+
+            var montoNeto = comprobante.MontoNetoPendiente
+                ?? (comprobante.Total - (comprobante.TieneDetraccion ? comprobante.DetraccionMonto ?? 0m : 0m));
+            if (Math.Abs(comprobante.Cuotas.Sum(c => c.Monto) - montoNeto) > 0.01m)
+            {
+                errores.Add("La suma de las cuotas no coincide con el monto neto pendiente de pago.");
+            }
         }
 
         var lineas = MapearLineas(comprobante.Venta, descripcionesOrigen, seriesPorLinea, errores);
@@ -87,7 +118,7 @@ public static partial class MapeadorDocumentoElectronico
             Tipo = tipo,
             Serie = serie,
             Correlativo = correlativo,
-            FechaEmision = HoraPeru.DesdeUtc(comprobante.FechaCreacion),
+            FechaEmision = fechaEmision,
             Moneda = moneda,
             Emisor = new EmisorDocumento(
                 emisor.Ruc.Trim(),
@@ -97,7 +128,19 @@ public static partial class MapeadorDocumentoElectronico
                 emisor.Ubigeo.Trim(),
                 emisor.CodigoEstablecimiento.Trim()),
             Receptor = receptor!,
-            Lineas = lineas
+            Lineas = lineas,
+            CodigoTipoOperacion = comprobante.TieneDetraccion ? CatalogosSunat.OperacionSujetaDetraccion
+                : comprobante.CodigoTipoOperacion ?? CatalogosSunat.OperacionVentaInterna,
+            Detraccion = comprobante.TieneDetraccion ? new DetraccionDocumento(
+                comprobante.DetraccionCodigoBienServicio ?? CatalogosSunat.DetraccionCodigoBienServicioDefecto,
+                comprobante.DetraccionPorcentaje ?? CatalogosSunat.DetraccionPorcentajeDefecto,
+                comprobante.DetraccionMonto ?? 0m,
+                comprobante.DetraccionCuentaBanco ?? string.Empty,
+                comprobante.DetraccionMedioPagoCodigo ?? CatalogosSunat.DetraccionMedioPagoDefecto) : null,
+            CondicionPago = comprobante.CondicionPago,
+            MontoNetoPendiente = comprobante.MontoNetoPendiente,
+            Cuotas = comprobante.Cuotas.OrderBy(c => c.Numero)
+                .Select(c => new CuotaDocumento(c.Numero, c.Monto, c.FechaVencimiento)).ToList()
         };
 
         return new Resultado(documento, errores);

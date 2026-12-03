@@ -69,6 +69,9 @@ export function rutaDeNotificacion(
       return esSoloCliente ? '/portal' : '/citas'
     case 'PedidoLima':
       return esSoloCliente ? '/portal' : '/pedidos-lima'
+    case 'Comprobante':
+    case 'ResumenDiario':
+      return esSoloCliente ? '/portal' : '/facturacion'
     default:
       return esSoloCliente ? '/portal' : '/'
   }

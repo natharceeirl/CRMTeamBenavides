@@ -114,12 +114,47 @@ public class ResumenDiarioYColaTests : IDisposable
         Assert.True(resultado.IsSuccess, resultado.Error);
         Assert.Equal("EnColaEnvio", resultado.Data!.EstadoSunat);
         var comprobante = await _context.Comprobantes.SingleAsync();
-        Assert.Equal("F001", comprobante.Serie);
+        Assert.Equal("F003", comprobante.Serie);
         Assert.Equal("000001", comprobante.Numero);
         Assert.NotNull(comprobante.XmlRutaRelativa);
         var trabajo = await _context.OutboxComprobantes.SingleAsync();
         Assert.Equal(OperacionSunat.EnviarFactura, trabajo.Operacion);
         Assert.Equal(EstadoOutboxComprobante.Pendiente, trabajo.Estado);
+    }
+
+    [Fact]
+    public async Task Registrar_FacturaConDetraccionYCredito_FirmaSnapshotYEncola()
+    {
+        await AgregarEmisorAsync();
+        var emisor = await _context.EmisoresElectronicos.SingleAsync();
+        emisor.CuentaDetracciones = "CUENTA-BN-DE-PRUEBA";
+        emisor.MedioPagoDetraccionCodigo = null;
+        await _context.SaveChangesAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        var vencimiento = HoraPeru.Hoy().AddDays(30);
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
+            "Factura", TieneDetraccion: true, CondicionPago: CondicionPagoComprobante.Credito,
+            Cuotas: [new(2, 91.84m, vencimiento.AddMonths(1)), new(1, 100m, vencimiento)]));
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal("EnColaEnvio", resultado.Data!.EstadoSunat);
+        Assert.Equal(26.16m, resultado.Data.DetraccionMonto);
+        Assert.Equal(191.84m, resultado.Data.MontoNetoPendiente);
+        Assert.Equal("001", resultado.Data.DetraccionMedioPagoCodigo);
+        var comprobante = await _context.Comprobantes.SingleAsync();
+        var firmado = await File.ReadAllBytesAsync(Path.Combine(_carpeta, comprobante.XmlRutaRelativa!));
+        Assert.True(FirmadorXml.VerificarFirma(firmado));
+        var raiz = XDocument.Load(new MemoryStream(firmado)).Root!;
+        Assert.Equal("1001", raiz.Element(GeneradorUbl.Cbc + "InvoiceTypeCode")!.Attribute("listID")!.Value);
+        Assert.Equal("CUENTA-BN-DE-PRUEBA", raiz.Element(GeneradorUbl.Cac + "PaymentMeans")!
+            .Element(GeneradorUbl.Cac + "PayeeFinancialAccount")!.Element(GeneradorUbl.Cbc + "ID")!.Value);
+        var terminos = raiz.Elements(GeneradorUbl.Cac + "PaymentTerms").ToList();
+        Assert.Equal(new[] { "191.84", "100.00", "91.84", "26.16" },
+            terminos.Select(t => t.Element(GeneradorUbl.Cbc + "Amount")!.Value));
+        Assert.Equal(new[] { "Credito", "Cuota001", "Cuota002" },
+            terminos.Take(3).Select(t => t.Element(GeneradorUbl.Cbc + "PaymentMeansID")!.Value));
+        Assert.Equal(comprobante.Id, (await _context.OutboxComprobantes.SingleAsync()).ComprobanteId);
     }
 
     [Fact]

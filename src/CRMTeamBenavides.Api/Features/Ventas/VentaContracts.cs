@@ -133,14 +133,30 @@ public record ComprobanteResponse(
     decimal SubtotalGratuito = 0m,
     // Facturación electrónica: NoEnviado, Firmado, EnColaEnvio, TicketPendiente, Aceptado…
     string? EstadoSunat = null,
-    string? SunatDescripcion = null);
+    string? SunatDescripcion = null,
+    string? CondicionPago = null,
+    bool TieneDetraccion = false,
+    decimal? DetraccionMonto = null,
+    decimal? DetraccionPorcentaje = null,
+    string? DetraccionCuentaBanco = null,
+    string? DetraccionMedioPagoCodigo = null,
+    string? CodigoTipoOperacion = null,
+    decimal? MontoNetoPendiente = null,
+    IReadOnlyList<CuotaComprobanteResponse>? Cuotas = null);
+
+public record CuotaComprobanteResponse(int Numero, decimal Monto, DateOnly FechaVencimiento);
 
 public record RegistrarComprobanteRequest(
     string Tipo,
     string? Serie = null,
     string? Numero = null,
     string? MetodoPagoPrincipal = null,
-    string? Observaciones = null);
+    string? Observaciones = null,
+    bool TieneDetraccion = false,
+    CondicionPagoComprobante CondicionPago = CondicionPagoComprobante.Contado,
+    IReadOnlyList<CuotaComprobanteRequest>? Cuotas = null);
+
+public record CuotaComprobanteRequest(int Numero, decimal Monto, DateOnly FechaVencimiento);
 
 public record MetodoPagoResponse(
     Guid Id,

@@ -22,6 +22,21 @@ public static class CatalogosSunat
 
     /// <summary>Catálogo 51: venta interna.</summary>
     public const string OperacionVentaInterna = "0101";
+    public const string OperacionSujetaDetraccion = "1001";
+
+    /// <summary>Catálogo 54: mantenimiento y reparación de bienes muebles.</summary>
+    public const string DetraccionCodigoBienServicioDefecto = "020";
+    public const decimal DetraccionPorcentajeDefecto = 12.00m;
+
+    /// <summary>Catálogo 59: depósito en cuenta.</summary>
+    public const string DetraccionMedioPagoDefecto = "001";
+
+    // Identificadores de las condiciones y los medios de pago del UBL.
+    public const string FormaPagoContado = "Contado";
+    public const string FormaPagoCredito = "Credito";
+    public const string PaymentTermsFormaPago = "FormaPago";
+    public const string PaymentTermsDetraccion = "Detraccion";
+    public const string PrefijoCuota = "Cuota";
 
     // --- Catálogo 06: tipo de documento de identidad ---
     public const string DocNoDomiciliadoSinRuc = "0";
@@ -122,6 +137,8 @@ public static class CatalogosSunat
     // --- Catálogo 52: leyendas ---
     public const string LeyendaMontoEnLetras = "1000";
     public const string LeyendaTransferenciaGratuita = "1002";
+    public const string LeyendaDetraccion = "2006";
+    public const string TextoDetraccion = "Operación sujeta a detracción";
     public const string TextoTransferenciaGratuita = "TRANSFERENCIA GRATUITA DE UN BIEN Y/O SERVICIO PRESTADO GRATUITAMENTE";
 
     // --- Catálogo 03 (UN/ECE rec 20): unidad de medida ---

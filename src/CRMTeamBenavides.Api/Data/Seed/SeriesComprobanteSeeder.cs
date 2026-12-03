@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CRMTeamBenavides.Data.Seed;
 
 /// <summary>
-/// Siembra las series estándar del facturador para el ambiente Beta. El número inicial
+/// Siembra las series estándar del facturador. El número inicial
 /// queda en 1 y es configurable después, cuando el cliente confirme su correlativo actual.
 /// Un contador que todavía no se usó arranca desde el último número ya registrado en
 /// <c>Comprobantes</c> para esa serie, para no repetir números heredados.
@@ -13,14 +13,15 @@ namespace CRMTeamBenavides.Data.Seed;
 public static class SeriesComprobanteSeeder
 {
     // Las notas que modifican una factura llevan serie con F y las que modifican una
-    // boleta, con B: FC01 y BC01 son las dos series de notas de crédito.
+    // boleta, con B: FC03 y BC03 son las dos series de notas de crédito.
     private static readonly (TipoComprobante Tipo, string Serie, string Descripcion)[] SeriesDefault =
     {
-        (TipoComprobante.Factura, "F001", "Factura electrónica"),
-        (TipoComprobante.Boleta, "B001", "Boleta de venta electrónica"),
-        (TipoComprobante.NotaCredito, "FC01", "Nota de crédito electrónica (facturas)"),
-        (TipoComprobante.NotaCredito, "BC01", "Nota de crédito electrónica (boletas)"),
-        (TipoComprobante.NotaDebito, "FD01", "Nota de débito electrónica (facturas)")
+        (TipoComprobante.Factura, "F003", "Factura electrónica"),
+        (TipoComprobante.Boleta, "B003", "Boleta de venta electrónica"),
+        (TipoComprobante.NotaCredito, "FC03", "Nota de crédito electrónica (facturas)"),
+        (TipoComprobante.NotaCredito, "BC03", "Nota de crédito electrónica (boletas)"),
+        (TipoComprobante.NotaDebito, "FD03", "Nota de débito electrónica (facturas)"),
+        (TipoComprobante.NotaDebito, "BD03", "Nota de débito electrónica (boletas)")
     };
 
     public static async Task SeedAsync(ApplicationDbContext context)

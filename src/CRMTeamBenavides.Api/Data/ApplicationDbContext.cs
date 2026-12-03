@@ -58,6 +58,7 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
     public DbSet<Pago> Pagos => Set<Pago>();
 
     // Facturación electrónica SUNAT
+    public DbSet<CuotaComprobante> CuotasComprobante => Set<CuotaComprobante>();
     public DbSet<EmisorElectronico> EmisoresElectronicos => Set<EmisorElectronico>();
     public DbSet<SerieComprobante> SeriesComprobante => Set<SerieComprobante>();
     public DbSet<OutboxComprobante> OutboxComprobantes => Set<OutboxComprobante>();
@@ -515,6 +516,14 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
             entity.Property(c => c.CodigoMotivoNota).HasMaxLength(2);
             entity.Property(c => c.MotivoNota).HasMaxLength(500);
 
+            entity.Property(c => c.CodigoTipoOperacion).HasMaxLength(4);
+            entity.Property(c => c.DetraccionCodigoBienServicio).HasMaxLength(3);
+            entity.Property(c => c.DetraccionPorcentaje).HasPrecision(5, 2);
+            entity.Property(c => c.DetraccionMonto).HasPrecision(12, 2);
+            entity.Property(c => c.DetraccionCuentaBanco).HasMaxLength(50);
+            entity.Property(c => c.DetraccionMedioPagoCodigo).HasMaxLength(3);
+            entity.Property(c => c.MontoNetoPendiente).HasPrecision(12, 2);
+
             entity.HasOne(c => c.ComprobanteAfectado)
                 .WithMany()
                 .HasForeignKey(c => c.ComprobanteAfectadoId)
@@ -543,6 +552,17 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
                 .HasFilter("\"Activo\" = true AND \"Serie\" IS NOT NULL AND \"Numero\" IS NOT NULL");
         });
 
+        modelBuilder.Entity<CuotaComprobante>(entity =>
+        {
+            entity.ToTable("CuotasComprobante");
+            entity.Property(c => c.Monto).HasPrecision(12, 2);
+            entity.HasOne(c => c.Comprobante)
+                .WithMany(c => c.Cuotas)
+                .HasForeignKey(c => c.ComprobanteId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(c => c.ComprobanteId);
+        });
+
         // --- Facturación electrónica SUNAT ---
         modelBuilder.Entity<EmisorElectronico>(entity =>
         {
@@ -555,6 +575,7 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
             entity.Property(e => e.Ubigeo).IsRequired().HasMaxLength(6);
             entity.Property(e => e.CodigoEstablecimiento).IsRequired().HasMaxLength(4);
             entity.Property(e => e.CuentaDetracciones).HasMaxLength(50);
+            entity.Property(e => e.MedioPagoDetraccionCodigo).HasMaxLength(3);
             entity.Property(e => e.UsuarioSolPrincipal).HasMaxLength(50);
 
             entity.Property(e => e.Ambiente)

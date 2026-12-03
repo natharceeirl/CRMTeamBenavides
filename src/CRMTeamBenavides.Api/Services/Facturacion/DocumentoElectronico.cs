@@ -93,6 +93,13 @@ public sealed record TotalesDocumento(
     }
 }
 
+/// <summary>Datos de la detracción congelados al emitir el comprobante.</summary>
+public sealed record DetraccionDocumento(
+    string CodigoBienServicio, decimal Porcentaje, decimal Monto, string CuentaBanco, string MedioPagoCodigo);
+
+/// <summary>Cuota del comprobante al crédito, con su monto y vencimiento originales.</summary>
+public sealed record CuotaDocumento(int Numero, decimal Monto, DateOnly FechaVencimiento);
+
 /// <summary>Comprobante listo para pasar a XML UBL 2.1, sin dependencias de EF.</summary>
 public sealed record DocumentoElectronico
 {
@@ -107,6 +114,12 @@ public sealed record DocumentoElectronico
     public required EmisorDocumento Emisor { get; init; }
     public required ReceptorDocumento Receptor { get; init; }
     public required IReadOnlyList<LineaDocumento> Lineas { get; init; }
+
+    public string CodigoTipoOperacion { get; init; } = CatalogosSunat.OperacionVentaInterna;
+    public DetraccionDocumento? Detraccion { get; init; }
+    public CondicionPagoComprobante CondicionPago { get; init; } = CondicionPagoComprobante.Contado;
+    public decimal? MontoNetoPendiente { get; init; }
+    public IReadOnlyList<CuotaDocumento> Cuotas { get; init; } = [];
 
     public string CodigoTipoDocumento => CatalogosSunat.CodigoTipoDocumento(Tipo);
 

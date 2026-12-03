@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Badge, Button, Drawer, Grid, Popover } from 'antd'
-import { BellOutlined } from '@ant-design/icons'
+import { BellOutlined, FileProtectOutlined } from '@ant-design/icons'
 import {
   rutaDeNotificacion,
   useConteoNotificaciones,
@@ -9,7 +9,7 @@ import {
   useMarcarTodasLeidas,
   useNotificaciones,
 } from '../api/notificaciones'
-import type { NotificacionResponse } from '../api/tipos'
+import { TIPO_NOTIFICACION, type NotificacionResponse } from '../api/tipos'
 import { useSesion } from '../auth/sesion'
 import { fechaHora } from '../utils/formato'
 import { AvisoError } from './AvisoError'
@@ -65,7 +65,14 @@ export function CampanaNotificaciones() {
                 className={aviso.fechaLeida ? 'notificacion' : 'notificacion no-leida'}
                 onClick={() => abrirAviso(aviso)}
               >
-                <span className="notificacion-titulo">{aviso.titulo}</span>
+                <span className="notificacion-titulo">
+                  {aviso.tipo === TIPO_NOTIFICACION.comprobanteSunat ? (
+                    <FileProtectOutlined aria-hidden="true" />
+                  ) : (
+                    <BellOutlined aria-hidden="true" />
+                  )}{' '}
+                  {aviso.titulo}
+                </span>
                 <span>{aviso.mensaje}</span>
                 <span className="texto-secundario">{fechaHora(aviso.fechaCreacion)}</span>
               </button>
