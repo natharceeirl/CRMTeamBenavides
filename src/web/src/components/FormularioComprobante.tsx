@@ -3,7 +3,7 @@ import dayjs, { type Dayjs } from 'dayjs'
 import { useDetraccionConfig } from '../api/facturacion'
 import { useMetodosPago } from '../api/pagos'
 import type { RegistrarComprobanteRequest, VentaDetalleResponse } from '../api/tipos'
-import { errorCuotas, montoDetraccion, solicitudComprobante, sugiereDetraccion, type CamposComprobante } from '../utils/facturacion'
+import { errorCuotas, errorSerieTipo, montoDetraccion, solicitudComprobante, sugiereDetraccion, type CamposComprobante } from '../utils/facturacion'
 import { soles } from '../utils/formato'
 import { AvisoError } from './AvisoError'
 
@@ -32,10 +32,12 @@ export function FormularioComprobante({ venta, guardando, error, onRegistrar, on
     // Se comprueba de nuevo el neto con la configuración vigente antes de registrar.
     const errorCuenta = campos.tipo === 'Factura' && campos.tieneDetraccion && !configuracion.data?.cuentaBanco?.trim()
     const errorCredito = campos.condicionPago === 1 ? errorCuotas(campos.cuotas, neto) : undefined
-    if (errorCuenta || errorCredito) {
+    const errorSerie = errorSerieTipo(campos.tipo, campos.serie)
+    if (errorCuenta || errorCredito || errorSerie) {
       formulario.setFields([
         { name: 'tieneDetraccion', errors: errorCuenta ? [avisoCuenta] : [] },
         { name: 'cuotas', errors: errorCredito ? [errorCredito] : [] },
+        { name: 'serie', errors: errorSerie ? [errorSerie] : [] },
       ])
       return
     }

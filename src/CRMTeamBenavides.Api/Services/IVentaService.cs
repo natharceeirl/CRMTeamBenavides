@@ -39,5 +39,6 @@ public interface IVentaService
     Task<ServiceResult<ComprobanteResponse>> GetComprobanteAsync(Guid ventaId, Guid? soloClienteId = null);
     Task<ServiceResult<ComprobanteResponse>> RegistrarComprobanteAsync(Guid ventaId, RegistrarComprobanteRequest request, Guid? usuarioId = null);
     Task<ServiceResult<ComprobanteResponse>> AnularComprobanteAsync(Guid ventaId, Guid? usuarioId = null);
+    Task<ServiceResult<bool>> DescartarComprobanteAsync(Guid comprobanteId, Guid? usuarioId = null);
     Task<ServiceResult<VentaDetalleResponse>> AprobacionGerenciaAsync(Guid ventaId, CRMTeamBenavides.Api.Features.OrdenesServicio.AprobacionGerenciaRequest request, Guid? usuarioId = null);
 }

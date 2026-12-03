@@ -13,7 +13,7 @@ import {
   useVenta,
 } from '../api/ventas'
 import { tieneSaldo, useRegistrarPagoVenta } from '../api/pagos'
-import { rutaDescargaCdr, rutaDescargaXml, useComunicarBaja, useEmitirComprobante } from '../api/facturacion'
+import { rutaDescargaCdr, rutaDescargaXml, useComunicarBaja, useDescartarComprobante, useEmitirComprobante } from '../api/facturacion'
 import { GERENCIA, nombresGerencia } from '../api/ordenes'
 import { useConfiguracionEmpresa } from '../api/configuracion'
 import { etiquetaAfectacion, nombresTipoItem, type DetalleVentaResponse, type RegistrarComprobanteRequest } from '../api/tipos'
@@ -114,6 +114,7 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
   const emitir = useEmitirComprobante()
   const baja = useComunicarBaja()
   const anular = useAnularComprobante()
+  const descartar = useDescartarComprobante()
   const pagar = useRegistrarPagoVenta()
   const actualizarDeclaracion = useActualizarDeclaracionVenta()
   const datos = venta.data
@@ -131,6 +132,7 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
     emitir.reset()
     baja.reset()
     anular.reset()
+    descartar.reset()
     pagar.reset()
     onCerrar()
   }
@@ -193,7 +195,7 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
       width={820}
       destroyOnHidden
     >
-      <AvisoError error={venta.error ?? anular.error ?? emitir.error ?? errorImpresion ?? errorDescarga} />
+      <AvisoError error={venta.error ?? anular.error ?? descartar.error ?? emitir.error ?? errorImpresion ?? errorDescarga} />
       {datos && (
         <>
           <table className="tabla-simple">
@@ -331,6 +333,7 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
               </div>
               <ResumenCobro
                 total={datos.total}
+                ajusteNotas={datos.ajusteNotas}
                 totalPagado={datos.totalPagado}
                 saldo={datos.saldo}
                 estadoPago={datos.estadoPago}
@@ -404,6 +407,18 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
                   {puedeAnular && aceptadoSunat && <Button onClick={() => setModalNota(true)}>Emitir nota</Button>}
                   {puedeAnular && aceptadoSunat && datos.comprobante.tipo === 'Factura' && dentroPlazoBaja(datos.comprobante.fechaCreacion) && (
                     <Button onClick={() => setModalBaja(true)}>Comunicación de baja</Button>
+                  )}
+                  {puedeAnular && estadoSunat === 'NoEnviado' && puedeAnularComprobante(datos.comprobante.estado) && (
+                    <Popconfirm
+                      title="¿Descartar comprobante?"
+                      description="Se eliminará este comprobante que nunca se envió a SUNAT para poder registrar el correcto sobre la venta. Esta acción no se puede deshacer."
+                      okText="Sí, descartar"
+                      cancelText="Cancelar"
+                      okButtonProps={{ danger: true, loading: descartar.isPending }}
+                      onConfirm={() => descartar.mutate(datos.comprobante!.id)}
+                    >
+                      <Button danger type="link" loading={descartar.isPending}>Descartar</Button>
+                    </Popconfirm>
                   )}
                   {puedeAnular && puedeAnularComprobante(datos.comprobante.estado) && (
                     <Popconfirm

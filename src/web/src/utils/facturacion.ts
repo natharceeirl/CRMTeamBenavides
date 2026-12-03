@@ -38,6 +38,18 @@ export function errorCuotas(cuotas: CamposComprobante['cuotas'], neto: number): 
   }
 }
 
+/** Una serie de 4 caracteres que empieza con F o B es "electrónica" y debe coincidir con el tipo;
+ *  las demás (papel u otro talonario) no se restringen. Devuelve el mensaje de error o undefined. */
+export function errorSerieTipo(tipo: 'Boleta' | 'Factura', serie: string | null | undefined): string | undefined {
+  const s = (serie ?? '').trim().toUpperCase()
+  if (s.length !== 4 || (s[0] !== 'F' && s[0] !== 'B')) return undefined
+  const inicial = tipo === 'Factura' ? 'F' : 'B'
+  if (s[0] === inicial) return undefined
+  return s[0] === 'F'
+    ? `La serie ${s} es de factura electrónica (empieza con F); una Boleta debe usar una serie que empiece con B (p. ej. B001).`
+    : `La serie ${s} es de boleta electrónica (empieza con B); una Factura debe usar una serie que empiece con F (p. ej. F001).`
+}
+
 export function solicitudComprobante(campos: CamposComprobante): RegistrarComprobanteRequest {
   return {
     tipo: campos.tipo,

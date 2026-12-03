@@ -87,6 +87,7 @@ const venta = (extra: Partial<VentaDetalleResponse> = {}): VentaDetalleResponse 
   numeroOrdenServicio: 'OS-000123',
   reportarAYamaha: false,
   declarada: false,
+  ajusteNotas: 0,
   ...extra,
 })
 

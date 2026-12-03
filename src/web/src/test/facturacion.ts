@@ -28,7 +28,7 @@ export const ventaFacturacion = (cambios: Partial<VentaDetalleResponse> = {}): V
   comprobante: null, subtotalGravado: 800, subtotalExonerado: 0, subtotalInafecto: 0, montoIgv: 144,
   totalPagado: 0, saldo: 944, estadoPago: 'Pendiente', pagos: [], estadoComprobante: 'Pendiente',
   estadoAprobacionGerenciaId: 0, estadoAprobacionGerencia: 'NoAplica', numeroOrdenServicio: null,
-  subtotalGratuito: 0, reportarAYamaha: false, declarada: false,
+  subtotalGratuito: 0, reportarAYamaha: false, declarada: false, ajusteNotas: 0,
   ...cambios,
 })
 

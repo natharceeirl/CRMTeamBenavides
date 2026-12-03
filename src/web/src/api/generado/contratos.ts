@@ -2129,6 +2129,7 @@ export type VentaDetalleResponse = {
   subtotalGratuito: number
   reportarAYamaha: boolean
   declarada: boolean
+  ajusteNotas: number
 }
 
 export type VentaResponse = {
@@ -2156,6 +2157,7 @@ export type VentaResponse = {
   subtotalGratuito: number
   reportarAYamaha: boolean
   declarada: boolean
+  ajusteNotas: number
 }
 
 // ── WhatsApp ────────────────────────────────────────────────────────────────

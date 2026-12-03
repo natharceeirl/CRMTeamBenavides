@@ -12,6 +12,7 @@ namespace CRMTeamBenavides.Api.Configuration;
 ///     --direccion "..." --ubigeo 040104 --ambiente Beta --certificado-prueba
 /// dotnet CRMTeamBenavides.Api.dll configurar-emisor ... --ambiente Produccion --usuario-sol USUARIO --certificado /ruta/cert.pfx
 /// </code>
+/// Opcionalmente: <c>--cuenta-detraccion 00101221911 --medio-detraccion 001</c>.
 /// La contraseña del .pfx sale de <c>Facturacion:CertificadoPassword</c> (user-secrets o .env).
 /// Sin <c>--certificado</c> ni <c>--certificado-prueba</c>, conserva el certificado que ya tenía.
 /// </summary>
@@ -50,9 +51,11 @@ public static class ComandoEmisor
             Valor(opciones, "--nombre-comercial"),
             Valor(opciones, "--direccion") ?? string.Empty,
             Valor(opciones, "--ubigeo") ?? string.Empty,
-            Valor(opciones, "--establecimiento") ?? "0000",
+            Valor(opciones, "--establecimiento") ?? string.Empty,
             ambiente,
-            Valor(opciones, "--usuario-sol"));
+            Valor(opciones, "--usuario-sol"),
+            CuentaDetracciones: Valor(opciones, "--cuenta-detraccion"),
+            MedioPagoDetraccion: Valor(opciones, "--medio-detraccion"));
 
         using var alcance = servicios.CreateScope();
         var servicio = alcance.ServiceProvider.GetRequiredService<ConfiguracionEmisorService>();
@@ -67,6 +70,10 @@ public static class ComandoEmisor
         var emisor = resultado.Data!;
         Console.WriteLine($"Listo: emisor {emisor.Ruc} {emisor.RazonSocial} en {emisor.Ambiente}.");
         Console.WriteLine($"Certificado: {emisor.CertificadoTitular}, vigente hasta {emisor.CertificadoVigenciaHasta:dd/MM/yyyy}.");
+        if (!string.IsNullOrWhiteSpace(emisor.CuentaDetracciones))
+        {
+            Console.WriteLine($"Detracción: cuenta {emisor.CuentaDetracciones}, medio {emisor.MedioPagoDetraccionCodigo}.");
+        }
         return 0;
     }
 

@@ -144,5 +144,19 @@ export function useComunicarBaja() {
   })
 }
 
+export function useDescartarComprobante() {
+  const consultas = useQueryClient()
+  return useMutation({
+    meta: { exito: 'Comprobante descartado' },
+    mutationFn: (id: string) => solicitar<void>(`/comprobantes/${id}/descartar`, { metodo: 'POST' }),
+    onSuccess: async () => {
+      await Promise.all([
+        consultas.invalidateQueries({ queryKey: ['ventas'] }),
+        consultas.invalidateQueries({ queryKey: clavesFacturacion.pendientes }),
+      ])
+    },
+  })
+}
+
 export const rutaDescargaXml = (id: string) => `/comprobantes/${id}/xml`
 export const rutaDescargaCdr = (id: string) => `/comprobantes/${id}/cdr`

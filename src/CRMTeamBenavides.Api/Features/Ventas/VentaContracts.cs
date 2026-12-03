@@ -54,7 +54,9 @@ public record VentaResponse(
     // Op. gratuitas: lo que valen las líneas gratuitas, con IGV. No se suma al total.
     decimal SubtotalGratuito = 0m,
     bool ReportarAYamaha = false,
-    bool Declarada = false);
+    bool Declarada = false,
+    // Ajuste de cuentas por cobrar por notas (+ND / −NC); no altera el Total ni las cuotas.
+    decimal AjusteNotas = 0m);
 
 public record VentaDetalleResponse(
     Guid Id,
@@ -85,7 +87,9 @@ public record VentaDetalleResponse(
     // Op. gratuitas: lo que valen las líneas gratuitas, con IGV. No se suma al total.
     decimal SubtotalGratuito = 0m,
     bool ReportarAYamaha = false,
-    bool Declarada = false);
+    bool Declarada = false,
+    // Ajuste de cuentas por cobrar por notas (+ND / −NC); no altera el Total ni las cuotas.
+    decimal AjusteNotas = 0m);
 
 public record DetalleVentaResponse(
     Guid Id,

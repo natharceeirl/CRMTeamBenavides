@@ -42,10 +42,14 @@ public class VentaService : IVentaService
             .OrderByDescending(v => v.Fecha)
             .ToListAsync();
 
+        var idsComprobante = lista.Where(v => v.Comprobante != null).Select(v => v.Comprobante!.Id).ToList();
+        var ajustesNotas = await CalcularAjustesNotasAsync(idsComprobante);
+
         return lista.Select(v =>
         {
             var totalPagado = v.Pagos.Where(p => p.Activo).Sum(p => p.Monto);
-            var saldo = Math.Max(0m, v.Total - totalPagado);
+            var ajusteNotas = v.Comprobante != null && ajustesNotas.TryGetValue(v.Comprobante.Id, out var aj) ? aj : 0m;
+            var saldo = Math.Max(0m, v.Total + ajusteNotas - totalPagado);
             var estadoPago = saldo == 0m ? "Pagado" : (totalPagado > 0m ? "Parcial" : "Pendiente");
             var estadoComprobante = v.Comprobante == null ? "Pendiente" : v.Comprobante.Estado;
 
@@ -73,7 +77,8 @@ public class VentaService : IVentaService
                 v.OrdenServicio?.NumeroOrden,
                 v.SubtotalGratuito,
                 v.ReportarAYamaha,
-                v.Declarada);
+                v.Declarada,
+                AjusteNotas: ajusteNotas);
         }).ToList();
     }
 
@@ -103,7 +108,9 @@ public class VentaService : IVentaService
             return ServiceResult<VentaDetalleResponse>.NotFound();
         }
 
-        var respuesta = MapToDetalleResponse(venta);
+        var ajusteNotas = venta.Comprobante is null ? 0m
+            : (await CalcularAjustesNotasAsync(new[] { venta.Comprobante.Id })).GetValueOrDefault(venta.Comprobante.Id);
+        var respuesta = MapToDetalleResponse(venta, ajusteNotas);
         var idsMotos = venta.Detalles.SelectMany(d => d.UnidadesInventarioIds).Distinct().ToList();
         if (idsMotos.Count > 0)
         {
@@ -1447,6 +1454,14 @@ public class VentaService : IVentaService
         var serieFinal = string.IsNullOrWhiteSpace(request.Serie) ? serieDefecto : request.Serie.Trim().ToUpperInvariant();
         var numeroManual = string.IsNullOrWhiteSpace(request.Numero) ? null : request.Numero.Trim();
 
+        if (serieFinal.Length == 4 && (serieFinal[0] is 'F' or 'B')
+            && serieFinal[0] != (tipoEnum == TipoComprobante.Factura ? 'F' : 'B'))
+        {
+            return ServiceResult<ComprobanteResponse>.Invalid(serieFinal[0] == 'F'
+                ? $"La serie {serieFinal} es de factura electrónica (empieza con F); una Boleta debe usar una serie que empiece con B (p. ej. B001)."
+                : $"La serie {serieFinal} es de boleta electrónica (empieza con B); una Factura debe usar una serie que empiece con F (p. ej. F001).");
+        }
+
         if (numeroManual is null && serieFinal.Length != SerieComprobanteService.LargoSerie)
         {
             return ServiceResult<ComprobanteResponse>.Invalid(
@@ -1710,6 +1725,59 @@ public class VentaService : IVentaService
         return ServiceResult<ComprobanteResponse>.Success(MapToComprobanteResponse(venta.Comprobante));
     }
 
+    public async Task<ServiceResult<bool>> DescartarComprobanteAsync(Guid comprobanteId, Guid? usuarioId = null)
+    {
+        var comprobante = await _context.Comprobantes
+            .Include(c => c.Venta)
+            .Include(c => c.Cuotas)
+            .FirstOrDefaultAsync(c => c.Id == comprobanteId);
+
+        if (comprobante is null)
+        {
+            return ServiceResult<bool>.NotFound();
+        }
+
+        if (comprobante.Estado == "Anulado")
+        {
+            return ServiceResult<bool>.Invalid("El comprobante está anulado; no se puede descartar.");
+        }
+
+        if (comprobante.EstadoSunat != EstadoSunat.NoEnviado
+            || !string.IsNullOrWhiteSpace(comprobante.SunatTicket)
+            || !string.IsNullOrWhiteSpace(comprobante.CdrRutaRelativa)
+            || !string.IsNullOrWhiteSpace(comprobante.XmlRutaRelativa))
+        {
+            return ServiceResult<bool>.Invalid(
+                "Solo se puede descartar un comprobante que nunca se envió a SUNAT. Usa la comunicación de baja o una nota de crédito.");
+        }
+
+        if (comprobante.VentaId is null || comprobante.Tipo is not ("Factura" or "Boleta"))
+        {
+            return ServiceResult<bool>.Invalid("Solo se descarta el comprobante de una venta.");
+        }
+
+        _context.OutboxComprobantes.RemoveRange(_context.OutboxComprobantes.Where(o => o.ComprobanteId == comprobante.Id));
+        _context.CuotasComprobante.RemoveRange(comprobante.Cuotas);
+        _context.Comprobantes.Remove(comprobante);
+        await _context.SaveChangesAsync();
+
+        await _auditoriaService.RegistrarEventoAsync(
+            usuarioId,
+            "Descartar",
+            "Comprobante",
+            comprobante.Id.ToString(),
+            new
+            {
+                VentaId = comprobante.VentaId,
+                Tipo = comprobante.Tipo,
+                Serie = comprobante.Serie,
+                Numero = comprobante.Numero,
+                Total = comprobante.Total
+            });
+
+        return ServiceResult<bool>.Success(true);
+    }
+
     public async Task<ServiceResult<VentaDetalleResponse>> AprobacionGerenciaAsync(
         Guid ventaId,
         CRMTeamBenavides.Api.Features.OrdenesServicio.AprobacionGerenciaRequest request,
@@ -1794,10 +1862,27 @@ public class VentaService : IVentaService
         return new PrecioDeLinea(lista.Value.Referencia, precioEscrito, precio, subtotalGravado, montoIgv, total, porcentaje);
     }
 
-    private static VentaDetalleResponse MapToDetalleResponse(Venta v)
+    // Ajuste de cuentas por cobrar por notas vigentes: +ND, −NC. No toca Total ni cuotas.
+    private async Task<Dictionary<Guid, decimal>> CalcularAjustesNotasAsync(
+        IReadOnlyCollection<Guid> comprobanteIds, CancellationToken ct = default)
+    {
+        if (comprobanteIds.Count == 0) return new();
+        var notas = await _context.Comprobantes.AsNoTracking()
+            .Where(c => c.Activo && c.ComprobanteAfectadoId != null
+                && comprobanteIds.Contains(c.ComprobanteAfectadoId.Value)
+                && (c.Tipo == "NotaCredito" || c.Tipo == "NotaDebito")
+                && c.Estado != "Anulado" && c.EstadoSunat != EstadoSunat.Rechazado)
+            .Select(c => new { Afectado = c.ComprobanteAfectadoId!.Value, c.Tipo, c.Total })
+            .ToListAsync(ct);
+        return notas.GroupBy(n => n.Afectado)
+            .ToDictionary(g => g.Key, g => g.Sum(n => n.Tipo == "NotaDebito" ? n.Total : -n.Total));
+    }
+
+    // ajusteNotas: solo la lectura por id pasa el valor real; tras una acción se usa 0 porque ninguna acción muta notas y el front recarga.
+    private static VentaDetalleResponse MapToDetalleResponse(Venta v, decimal ajusteNotas = 0m)
     {
         var totalPagado = v.Pagos.Where(p => p.Activo).Sum(p => p.Monto);
-        var saldo = Math.Max(0m, v.Total - totalPagado);
+        var saldo = Math.Max(0m, v.Total + ajusteNotas - totalPagado);
         var estadoPago = saldo == 0m ? "Pagado" : (totalPagado > 0m ? "Parcial" : "Pendiente");
         var estadoComprobante = v.Comprobante == null ? "Pendiente" : v.Comprobante.Estado;
 
@@ -1872,7 +1957,8 @@ public class VentaService : IVentaService
             v.OrdenServicio?.NumeroOrden,
             v.SubtotalGratuito,
             v.ReportarAYamaha,
-            v.Declarada);
+            v.Declarada,
+            AjusteNotas: ajusteNotas);
     }
 
     public async Task<ServiceResult<VentaDetalleResponse>> ActualizarDeclaradaAsync(

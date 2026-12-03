@@ -18,7 +18,9 @@ public sealed record DatosEmisor(
     string Ubigeo,
     string CodigoEstablecimiento,
     AmbienteSunat Ambiente,
-    string? UsuarioSol);
+    string? UsuarioSol,
+    string? CuentaDetracciones = null,
+    string? MedioPagoDetraccion = null);
 
 /// <summary>
 /// Da de alta o actualiza el emisor electrónico y deja su certificado en la carpeta de
@@ -41,14 +43,13 @@ public sealed partial class ConfiguracionEmisorService(
     public async Task<ServiceResult<EmisorElectronico>> ConfigurarAsync(
         DatosEmisor datos, byte[]? pfx, bool generarCertificadoPrueba, CancellationToken ct = default)
     {
-        var errores = Validar(datos, pfx, generarCertificadoPrueba);
+        var ruc = (datos.Ruc ?? "").Trim();
+        var emisor = await context.EmisoresElectronicos.FirstOrDefaultAsync(e => e.Activo && e.Ruc == ruc, ct);
+        var errores = Validar(datos, pfx, generarCertificadoPrueba, esNuevo: emisor is null);
         if (errores.Count > 0)
         {
             return ServiceResult<EmisorElectronico>.Invalid(string.Join(" ", errores));
         }
-
-        var ruc = datos.Ruc.Trim();
-        var emisor = await context.EmisoresElectronicos.FirstOrDefaultAsync(e => e.Activo && e.Ruc == ruc, ct);
 
         if (generarCertificadoPrueba)
         {
@@ -60,6 +61,7 @@ public sealed partial class ConfiguracionEmisorService(
             return ServiceResult<EmisorElectronico>.Invalid("Falta el certificado digital (.pfx) del emisor.");
         }
 
+        var esNuevo = emisor is null;
         if (emisor is null)
         {
             emisor = new EmisorElectronico { Ruc = ruc, Activo = true, FechaCreacion = DateTime.UtcNow };
@@ -107,13 +109,37 @@ public sealed partial class ConfiguracionEmisorService(
             }
         }
 
-        emisor.RazonSocial = datos.RazonSocial.Trim();
+        if (!string.IsNullOrWhiteSpace(datos.RazonSocial))
+        {
+            emisor.RazonSocial = datos.RazonSocial.Trim();
+        }
         emisor.NombreComercial = string.IsNullOrWhiteSpace(datos.NombreComercial) ? null : datos.NombreComercial.Trim();
-        emisor.DireccionFiscal = datos.DireccionFiscal.Trim();
-        emisor.Ubigeo = datos.Ubigeo.Trim();
-        emisor.CodigoEstablecimiento = datos.CodigoEstablecimiento.Trim();
+        if (!string.IsNullOrWhiteSpace(datos.DireccionFiscal))
+        {
+            emisor.DireccionFiscal = datos.DireccionFiscal.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(datos.Ubigeo))
+        {
+            emisor.Ubigeo = datos.Ubigeo.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(datos.CodigoEstablecimiento))
+        {
+            emisor.CodigoEstablecimiento = datos.CodigoEstablecimiento.Trim();
+        }
+        else if (esNuevo)
+        {
+            emisor.CodigoEstablecimiento = "0000";
+        }
         emisor.Ambiente = datos.Ambiente;
         emisor.UsuarioSolPrincipal = string.IsNullOrWhiteSpace(datos.UsuarioSol) ? null : datos.UsuarioSol.Trim();
+        if (!string.IsNullOrWhiteSpace(datos.CuentaDetracciones))
+        {
+            emisor.CuentaDetracciones = datos.CuentaDetracciones.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(datos.MedioPagoDetraccion))
+        {
+            emisor.MedioPagoDetraccionCodigo = datos.MedioPagoDetraccion.Trim();
+        }
 
         // Un solo emisor activo: el facturador firma con el que esté activo.
         var otros = await context.EmisoresElectronicos.Where(e => e.Activo && e.Ruc != ruc).ToListAsync(ct);
@@ -127,20 +153,24 @@ public sealed partial class ConfiguracionEmisorService(
         return ServiceResult<EmisorElectronico>.Success(emisor);
     }
 
-    private static List<string> Validar(DatosEmisor datos, byte[]? pfx, bool generarCertificadoPrueba)
+    private static List<string> Validar(DatosEmisor datos, byte[]? pfx, bool generarCertificadoPrueba, bool esNuevo)
     {
         var errores = new List<string>();
         if (!Digitos(11).IsMatch(datos.Ruc?.Trim() ?? string.Empty)) errores.Add("El RUC debe tener 11 dígitos.");
-        if (string.IsNullOrWhiteSpace(datos.RazonSocial)) errores.Add("Falta la razón social.");
-        if (string.IsNullOrWhiteSpace(datos.DireccionFiscal)) errores.Add("Falta la dirección fiscal.");
-        if (!Digitos(6).IsMatch(datos.Ubigeo?.Trim() ?? string.Empty)) errores.Add("El ubigeo debe tener 6 dígitos.");
-        if (!Digitos(4).IsMatch(datos.CodigoEstablecimiento?.Trim() ?? string.Empty)) errores.Add("El código de establecimiento debe tener 4 dígitos.");
+        if (esNuevo && string.IsNullOrWhiteSpace(datos.RazonSocial)) errores.Add("Falta la razón social.");
+        if (esNuevo && string.IsNullOrWhiteSpace(datos.DireccionFiscal)) errores.Add("Falta la dirección fiscal.");
+        if ((esNuevo || !string.IsNullOrWhiteSpace(datos.Ubigeo)) && !Digitos(6).IsMatch(datos.Ubigeo?.Trim() ?? string.Empty)) errores.Add("El ubigeo debe tener 6 dígitos.");
+        if (!string.IsNullOrWhiteSpace(datos.CodigoEstablecimiento) && !Digitos(4).IsMatch(datos.CodigoEstablecimiento.Trim())) errores.Add("El código de establecimiento debe tener 4 dígitos.");
         if (datos.Ambiente == AmbienteSunat.Produccion && string.IsNullOrWhiteSpace(datos.UsuarioSol))
             errores.Add("En producción hace falta el usuario SOL.");
         if (generarCertificadoPrueba && datos.Ambiente != AmbienteSunat.Beta)
             errores.Add("El certificado de prueba solo sirve para Beta.");
         if (generarCertificadoPrueba && pfx is not null)
             errores.Add("Usa un certificado o el de prueba, no los dos.");
+        if (!string.IsNullOrWhiteSpace(datos.CuentaDetracciones) && !CuentaDetracciones().IsMatch(datos.CuentaDetracciones.Trim()))
+            errores.Add("La cuenta de detracciones debe ser numérica (4 a 20 dígitos).");
+        if (!string.IsNullOrWhiteSpace(datos.MedioPagoDetraccion) && !MedioPagoDetraccion().IsMatch(datos.MedioPagoDetraccion.Trim()))
+            errores.Add("El medio de pago de detracción debe ser un código de 1 a 3 dígitos (catálogo 59).");
         return errores;
     }
 
@@ -175,4 +205,10 @@ public sealed partial class ConfiguracionEmisorService(
 
     [GeneratedRegex(@"^\d{4}$")]
     private static partial Regex Cuatro();
+
+    [GeneratedRegex(@"^\d{4,20}$")]
+    private static partial Regex CuentaDetracciones();
+
+    [GeneratedRegex(@"^\d{1,3}$")]
+    private static partial Regex MedioPagoDetraccion();
 }

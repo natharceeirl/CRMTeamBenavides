@@ -116,6 +116,8 @@ public static class GeneradorUbl
         {
             yield return new XElement(Cac + "PaymentTerms",
                 new XElement(Cbc + "ID", CatalogosSunat.PaymentTermsDetraccion),
+                // Código del bien/servicio sujeto a detracción (catálogo 54). Sin él SUNAT rechaza con 3127.
+                new XElement(Cbc + "PaymentMeansID", terminosDetraccion.CodigoBienServicio),
                 new XElement(Cbc + "PaymentPercent", Dos(terminosDetraccion.Porcentaje)),
                 Monto("Amount", terminosDetraccion.Monto, doc.Moneda));
         }

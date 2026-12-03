@@ -5,6 +5,7 @@ import { EstadoPagoTag } from './EstadoPagoTag'
 
 type Props = {
   total: number
+  ajusteNotas?: number
   totalPagado: number
   saldo: number
   estadoPago: string | null | undefined
@@ -36,7 +37,7 @@ const columnas: TableProps<PagoResponse>['columns'] = [
 ]
 
 /** Total, lo pagado, el saldo y los pagos de una venta u orden. */
-export function ResumenCobro({ total, totalPagado, saldo, estadoPago, pagos }: Readonly<Props>) {
+export function ResumenCobro({ total, ajusteNotas = 0, totalPagado, saldo, estadoPago, pagos }: Readonly<Props>) {
   return (
     <>
       <div className="totales">
@@ -44,6 +45,12 @@ export function ResumenCobro({ total, totalPagado, saldo, estadoPago, pagos }: R
           <div className="etiqueta">Total</div>
           <div className="valor">{soles(total)}</div>
         </div>
+        {typeof ajusteNotas === 'number' && ajusteNotas !== 0 && (
+          <div>
+            <div className="etiqueta">Notas (NC/ND)</div>
+            <div className="valor">{ajusteNotas > 0 ? '+ ' : '− '}{soles(Math.abs(ajusteNotas))}</div>
+          </div>
+        )}
         <div>
           <div className="etiqueta">Pagado</div>
           <div className="valor">{soles(totalPagado)}</div>

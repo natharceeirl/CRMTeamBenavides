@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import { describe, expect, it } from 'vitest'
 import { configDetraccion, detalleFacturacion } from '../test/facturacion'
-import { dentroPlazoBaja, errorCuotas, montoDetraccion, solicitudComprobante, solicitudNota, sugiereDetraccion, type CamposComprobante, type CamposNota } from './facturacion'
+import { dentroPlazoBaja, errorCuotas, errorSerieTipo, montoDetraccion, solicitudComprobante, solicitudNota, sugiereDetraccion, type CamposComprobante, type CamposNota } from './facturacion'
 
 const manana = () => dayjs().add(1, 'day')
 const campos = (): CamposComprobante => ({
@@ -14,6 +14,22 @@ const nota = (): CamposNota => ({
 })
 
 describe('captura de comprobantes electrónicos', () => {
+  it.each([
+    ['Boleta', 'F003', 'empieza con F'],
+    ['Factura', 'B001', 'empieza con B'],
+    ['Boleta', 'f003', 'empieza con F'],
+    ['Boleta', ' F003 ', 'empieza con F'],
+  ] as const)('rechaza el cruce electrónico de %s con serie %s', (tipo, serie, mensaje) => {
+    expect(errorSerieTipo(tipo, serie)).toContain(mensaje)
+  })
+
+  it.each([
+    ['Factura', 'F001'], ['Boleta', 'B001'], ['Factura', '0001'], ['Boleta', ''],
+    ['Boleta', 'F0031'], ['Factura', 'B01'], ['Boleta', null], ['Factura', undefined],
+  ] as const)('permite %s con serie %s sin cruce electrónico', (tipo, serie) => {
+    expect(errorSerieTipo(tipo, serie)).toBeUndefined()
+  })
+
   it('sugiere detracción solo por servicios mayores a S/ 700 y redondea el importe', () => {
     expect(sugiereDetraccion([detalleFacturacion({ tipoItem: 0, total: 2000 })])).toBe(false)
     expect(sugiereDetraccion([detalleFacturacion({ tipoItem: 1, total: 350 }), detalleFacturacion({ tipoItem: 3, total: 350 })])).toBe(false)

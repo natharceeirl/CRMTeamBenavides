@@ -94,6 +94,21 @@ public static class FacturacionEndpoints
         .RequireAuthorization(PermisosDefinidos.VentasAnular)
         .WithName("ComunicacionBajaComprobante");
 
+        // Descarta un comprobante que nunca salió a SUNAT (NoEnviado) para poder registrar el correcto. Solo Gerencia (ventas.anular).
+        grupo.MapPost("/{id:guid}/descartar", async (Guid id, ClaimsPrincipal usuario, IVentaService servicio, CancellationToken ct) =>
+        {
+            var resultado = await servicio.DescartarComprobanteAsync(id, UsuarioId(usuario));
+            return resultado.Status switch
+            {
+                ServiceResultStatus.Success => Results.NoContent(),
+                ServiceResultStatus.NotFound => Results.NotFound(),
+                ServiceResultStatus.ValidationError => Results.BadRequest(new { error = resultado.Error }),
+                _ => Results.Problem()
+            };
+        })
+        .RequireAuthorization(PermisosDefinidos.VentasAnular)
+        .WithName("DescartarComprobante");
+
         app.MapGet("/api/facturacion/pendientes", async (ApplicationDbContext context, CancellationToken ct) =>
                 Results.Ok(await SeguimientoFacturacion.ListarAsync(context, ct)))
             .WithTags("Facturación electrónica")

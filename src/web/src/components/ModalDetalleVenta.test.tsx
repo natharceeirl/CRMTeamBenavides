@@ -11,6 +11,24 @@ import { ModalDetalleVenta } from './ModalDetalleVenta'
 const montarDetalle = () => montar(<ModalDetalleVenta ventaId="venta-1" abierto onCerrar={() => undefined} />)
 
 describe('acciones SUNAT en el detalle de venta', () => {
+  it('permite a Gerencia descartar un comprobante NoEnviado y volver a registrarlo', async () => {
+    const usuario = userEvent.setup()
+    const datos = ventaFacturacion({ detalles: [], comprobante: comprobanteFacturacion({ estado: 'Emitido', estadoSunat: 'NoEnviado' }) })
+    const { llamadas } = apiFalsa({
+      ...usuarioConSesion({ permisos: ['ventas.ver', 'ventas.crear', 'ventas.anular'] }),
+      'GET /ventas/venta-1': () => datos, 'GET /configuracion/empresa': {},
+      'POST /comprobantes/comprobante-1/descartar': () => {
+        datos.comprobante = null
+        return new Response(null, { status: 204 })
+      },
+    })
+    montarDetalle()
+    await usuario.click(await screen.findByRole('button', { name: 'Descartar' }))
+    await usuario.click(await screen.findByRole('button', { name: 'Sí, descartar' }))
+    expect(await screen.findByRole('button', { name: 'Registrar comprobante' })).toBeTruthy()
+    expect(llamadas).toContainEqual(expect.objectContaining({ metodo: 'POST', ruta: '/comprobantes/comprobante-1/descartar' }))
+  })
+
   it('reintenta con permiso de configuración y refresca el estado y las descargas', async () => {
     const usuario = userEvent.setup()
     const datos = ventaFacturacion({ comprobante: comprobanteFacturacion({ estadoSunat: 'NoEnviado' }) })

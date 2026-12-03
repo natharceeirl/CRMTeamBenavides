@@ -218,6 +218,20 @@ public class ResumenDiarioYColaTests : IDisposable
     }
 
     [Fact]
+    public async Task Registrar_BoletaConSerieDeFacturaElectronica_NoSeRegistra()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteDni());
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(
+            venta.Id, new RegistrarComprobanteRequest("Boleta", Serie: "F003", Numero: "123"));
+
+        Assert.False(resultado.IsSuccess);
+        Assert.Contains("empieza con F", resultado.Error);
+        Assert.Empty(_context.Comprobantes);
+    }
+
+    [Fact]
     public async Task Registrar_ConLaEmisionApagada_SigueComoAntes()
     {
         _settings.EmisionAutomatica = false;
@@ -569,7 +583,241 @@ public class ResumenDiarioYColaTests : IDisposable
         Assert.DoesNotContain(_context.Comprobantes, c => c.Estado == "Anulado");
     }
 
+    [Fact]
+    public async Task Descartar_NoEnviado_EliminaCuotasYColaYPermiteRegistrarDeNuevo()
+    {
+        _settings.EmisionAutomatica = false;
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        var ventas = Ventas();
+        var registro = await ventas.RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
+            "Factura", CondicionPago: CondicionPagoComprobante.Credito,
+            Cuotas: [new(1, venta.Total, HoraPeru.Hoy().AddDays(30))]));
+        Assert.True(registro.IsSuccess, registro.Error);
+        var comprobanteId = registro.Data!.Id;
+        _context.OutboxComprobantes.Add(new OutboxComprobante
+        {
+            ComprobanteId = comprobanteId, Operacion = OperacionSunat.EnviarFactura,
+            IdempotencyKey = $"descartar:{comprobanteId}"
+        });
+        await _context.SaveChangesAsync();
+
+        var resultado = await ventas.DescartarComprobanteAsync(comprobanteId);
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.True(resultado.Data);
+        Assert.Empty(_context.Comprobantes);
+        Assert.Empty(_context.CuotasComprobante);
+        Assert.Empty(_context.OutboxComprobantes);
+        Assert.Null(venta.Comprobante);
+        Assert.Equal(EstadoVenta.Confirmada, venta.Estado);
+        var nuevo = await ventas.RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Boleta"));
+        Assert.True(nuevo.IsSuccess, nuevo.Error);
+        Assert.NotEqual(comprobanteId, nuevo.Data!.Id);
+    }
+
+    [Theory]
+    [InlineData("Anulado", EstadoSunat.NoEnviado, null, null, null, true, "está anulado")]
+    [InlineData("Emitido", EstadoSunat.Firmado, null, null, null, true, "nunca se envió a SUNAT")]
+    [InlineData("Emitido", EstadoSunat.NoEnviado, "ticket", null, null, true, "nunca se envió a SUNAT")]
+    [InlineData("Emitido", EstadoSunat.NoEnviado, null, "cdr.zip", null, true, "nunca se envió a SUNAT")]
+    [InlineData("Emitido", EstadoSunat.NoEnviado, null, null, "firmado.xml", true, "nunca se envió a SUNAT")]
+    [InlineData("Emitido", EstadoSunat.NoEnviado, null, null, null, false, "de una venta")]
+    public async Task Descartar_AnuladoConRastroSunatONota_NoElimina(
+        string estado, EstadoSunat estadoSunat, string? ticket, string? cdr, string? xml, bool esVenta, string error)
+    {
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        var comprobante = new Comprobante
+        {
+            VentaId = esVenta ? venta.Id : null, Tipo = esVenta ? "Factura" : "NotaCredito",
+            Estado = estado, EstadoSunat = estadoSunat, SunatTicket = ticket, CdrRutaRelativa = cdr, XmlRutaRelativa = xml
+        };
+        _context.Comprobantes.Add(comprobante);
+        await _context.SaveChangesAsync();
+
+        var resultado = await Ventas().DescartarComprobanteAsync(comprobante.Id);
+
+        Assert.False(resultado.IsSuccess);
+        Assert.Contains(error, resultado.Error);
+        Assert.Single(_context.Comprobantes);
+    }
+
+    [Fact]
+    public async Task Descartar_Inexistente_DevuelveNotFound()
+    {
+        var resultado = await Ventas().DescartarComprobanteAsync(Guid.NewGuid());
+
+        Assert.Equal(ServiceResultStatus.NotFound, resultado.Status);
+    }
+
     // --- Notas de crédito / débito y comunicación de baja (Paso 5) ---
+
+    [Theory]
+    [InlineData("NotaCredito", -40, 178)]
+    [InlineData("NotaDebito", 40, 258)]
+    public async Task Saldo_NotaVigenteAlCredito_AjustaDetalleYListadoSinCambiarTotalNiCuotas(
+        string tipo, int ajusteEsperado, int saldoEsperado)
+    {
+        _settings.EmisionAutomatica = false;
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        var registro = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
+            "Factura", CondicionPago: CondicionPagoComprobante.Credito,
+            Cuotas: [new(1, 100m, HoraPeru.Hoy().AddDays(30)), new(2, 118m, HoraPeru.Hoy().AddDays(60))]));
+        Assert.True(registro.IsSuccess, registro.Error);
+        var comprobanteId = registro.Data!.Id;
+        var cuotasAntes = await _context.CuotasComprobante.AsNoTracking()
+            .Where(c => c.ComprobanteId == comprobanteId).OrderBy(c => c.Numero)
+            .Select(c => new { c.Id, c.ComprobanteId, c.Numero, c.Monto, c.FechaVencimiento, c.Activo, c.FechaCreacion, c.FechaModificacion })
+            .ToListAsync();
+        Assert.Equal(2, cuotasAntes.Count);
+        _context.Comprobantes.Add(new Comprobante
+        {
+            ComprobanteAfectadoId = comprobanteId, Tipo = tipo, Estado = "Emitido",
+            EstadoSunat = EstadoSunat.Aceptado, Total = 40m, Activo = true, Moneda = "PEN"
+        });
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var resultado = await Ventas().GetByIdAsync(venta.Id);
+        var listado = await Ventas().GetAllAsync(new());
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        var detalle = resultado.Data!;
+        Assert.Equal((decimal)ajusteEsperado, detalle.AjusteNotas);
+        Assert.Equal((decimal)saldoEsperado, detalle.Saldo);
+        Assert.Equal("Pendiente", detalle.EstadoPago);
+        Assert.Equal(218m, detalle.Total);
+        Assert.Equal(218m, detalle.Comprobante!.Total);
+        var fila = Assert.Single(listado);
+        Assert.Equal(detalle.AjusteNotas, fila.AjusteNotas);
+        Assert.Equal(detalle.Saldo, fila.Saldo);
+        Assert.Equal(detalle.EstadoPago, fila.EstadoPago);
+        Assert.Equal(218m, fila.Total);
+        Assert.Equal(218m, (await _context.Ventas.AsNoTracking().SingleAsync(v => v.Id == venta.Id)).Total);
+        var cuotasDespues = await _context.CuotasComprobante.AsNoTracking()
+            .Where(c => c.ComprobanteId == comprobanteId).OrderBy(c => c.Numero)
+            .Select(c => new { c.Id, c.ComprobanteId, c.Numero, c.Monto, c.FechaVencimiento, c.Activo, c.FechaCreacion, c.FechaModificacion })
+            .ToListAsync();
+        Assert.Equal(cuotasAntes, cuotasDespues);
+    }
+
+    [Fact]
+    public async Task Saldo_NotaCreditoAlContadoPagado_ConservaSaldoCeroYEstadoPagado()
+    {
+        _settings.EmisionAutomatica = false;
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        var registro = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+        Assert.True(registro.IsSuccess, registro.Error);
+        _context.Pagos.Add(new Pago
+        {
+            VentaId = venta.Id, Monto = venta.Total,
+            MetodoPago = new MetodoPago { Codigo = "EFECTIVO", Nombre = "Efectivo" }, Activo = true
+        });
+        _context.Comprobantes.Add(new Comprobante
+        {
+            ComprobanteAfectadoId = registro.Data!.Id, Tipo = "NotaCredito", Estado = "Emitido",
+            EstadoSunat = EstadoSunat.Aceptado, Total = 40m, Activo = true, Moneda = "PEN"
+        });
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var resultado = await Ventas().GetByIdAsync(venta.Id);
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal(-40m, resultado.Data!.AjusteNotas);
+        Assert.Equal(0m, resultado.Data.Saldo);
+        Assert.Equal("Pagado", resultado.Data.EstadoPago);
+        Assert.Equal(218m, resultado.Data.Total);
+        Assert.Equal(218m, resultado.Data.TotalPagado);
+    }
+
+    [Theory]
+    [InlineData(true, "Emitido", EstadoSunat.Rechazado)]
+    [InlineData(false, "Emitido", EstadoSunat.Aceptado)]
+    [InlineData(true, "Anulado", EstadoSunat.Aceptado)]
+    public async Task Saldo_NotaCreditoSinVigencia_NoAjustaDetalleNiListado(
+        bool activo, string estado, EstadoSunat estadoSunat)
+    {
+        _settings.EmisionAutomatica = false;
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        var registro = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
+            "Factura", CondicionPago: CondicionPagoComprobante.Credito,
+            Cuotas: [new(1, venta.Total, HoraPeru.Hoy().AddDays(30))]));
+        Assert.True(registro.IsSuccess, registro.Error);
+        _context.Comprobantes.Add(new Comprobante
+        {
+            ComprobanteAfectadoId = registro.Data!.Id, Tipo = "NotaCredito", Estado = estado,
+            EstadoSunat = estadoSunat, Total = 40m, Activo = activo, Moneda = "PEN"
+        });
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var resultado = await Ventas().GetByIdAsync(venta.Id);
+        var listado = await Ventas().GetAllAsync(new());
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal(0m, resultado.Data!.AjusteNotas);
+        Assert.Equal(218m, resultado.Data.Saldo);
+        Assert.Equal("Pendiente", resultado.Data.EstadoPago);
+        var fila = Assert.Single(listado);
+        Assert.Equal(0m, fila.AjusteNotas);
+        Assert.Equal(218m, fila.Saldo);
+        Assert.Equal("Pendiente", fila.EstadoPago);
+    }
+
+    [Fact]
+    public async Task Saldo_VariasNotas_SumaSoloLasDelComprobanteAfectadoYDescuentaPagos()
+    {
+        _settings.EmisionAutomatica = false;
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+        var otraVenta = await AgregarVentaAsync(ClienteDni());
+        var registro = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
+            "Factura", CondicionPago: CondicionPagoComprobante.Credito,
+            Cuotas: [new(1, venta.Total, HoraPeru.Hoy().AddDays(30))]));
+        var otroRegistro = await Ventas().RegistrarComprobanteAsync(otraVenta.Id, new RegistrarComprobanteRequest("Boleta"));
+        Assert.True(registro.IsSuccess, registro.Error);
+        Assert.True(otroRegistro.IsSuccess, otroRegistro.Error);
+        foreach (var (afectadoId, tipo, monto) in new[]
+        {
+            (registro.Data!.Id, "NotaCredito", 40m),
+            (registro.Data.Id, "NotaCredito", 10m),
+            (registro.Data.Id, "NotaDebito", 20m),
+            (registro.Data.Id, "Boleta", 100m),
+            (otroRegistro.Data!.Id, "NotaCredito", 60m)
+        })
+        {
+            _context.Comprobantes.Add(new Comprobante
+            {
+                ComprobanteAfectadoId = afectadoId, Tipo = tipo, Estado = "Emitido",
+                EstadoSunat = EstadoSunat.Aceptado, Total = monto, Activo = true, Moneda = "PEN"
+            });
+        }
+        _context.Pagos.Add(new Pago
+        {
+            VentaId = venta.Id, Monto = 50m,
+            MetodoPago = new MetodoPago { Codigo = "EFECTIVO", Nombre = "Efectivo" }, Activo = true
+        });
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var resultado = await Ventas().GetByIdAsync(venta.Id);
+        var listado = await Ventas().GetAllAsync(new());
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal(-30m, resultado.Data!.AjusteNotas);
+        Assert.Equal(138m, resultado.Data.Saldo);
+        Assert.Equal("Parcial", resultado.Data.EstadoPago);
+        var fila = Assert.Single(listado, v => v.Id == venta.Id);
+        Assert.Equal(-30m, fila.AjusteNotas);
+        Assert.Equal(138m, fila.Saldo);
+        Assert.Equal("Parcial", fila.EstadoPago);
+        var otraFila = Assert.Single(listado, v => v.Id == otraVenta.Id);
+        Assert.Equal(-60m, otraFila.AjusteNotas);
+        Assert.Equal(158m, otraFila.Saldo);
+    }
 
     [Fact]
     public async Task Nota_DevolucionTotal_SeEmiteFirmaYSunatAcepta()

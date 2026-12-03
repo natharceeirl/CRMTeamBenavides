@@ -272,6 +272,39 @@ public class SunatSoapTests : IDisposable
     }
 
     [Fact]
+    public async Task Emisor_ActualizarDetraccion_GuardaCuentaYMedioYConservaElResto()
+    {
+        var servicio = Configuracion();
+        await servicio.ConfigurarAsync(Datos(), null, generarCertificadoPrueba: true);
+
+        // Actualización parcial: solo cuenta y medio de detracción, sin reenviar razón social, dirección ni ubigeo.
+        var actualizado = await servicio.ConfigurarAsync(
+            new DatosEmisor(Ruc, "", null, "", "", "", AmbienteSunat.Beta, null,
+                CuentaDetracciones: "00101221911", MedioPagoDetraccion: "001"),
+            null, generarCertificadoPrueba: false);
+
+        Assert.True(actualizado.IsSuccess, actualizado.Error);
+        Assert.Equal("00101221911", actualizado.Data!.CuentaDetracciones);
+        Assert.Equal("001", actualizado.Data.MedioPagoDetraccionCodigo);
+        Assert.Equal("TEAM BENAVIDES S.R.L.", actualizado.Data.RazonSocial);
+        Assert.Equal("040104", actualizado.Data.Ubigeo);
+        Assert.Single(_context.EmisoresElectronicos);
+    }
+
+    [Fact]
+    public async Task Emisor_CuentaDetraccionNoNumerica_SeRechaza()
+    {
+        var servicio = Configuracion();
+        await servicio.ConfigurarAsync(Datos(), null, generarCertificadoPrueba: true);
+
+        var resultado = await servicio.ConfigurarAsync(
+            new DatosEmisor(Ruc, "", null, "", "", "", AmbienteSunat.Beta, null, CuentaDetracciones: "ABC-123"),
+            null, generarCertificadoPrueba: false);
+
+        Assert.False(resultado.IsSuccess);
+    }
+
+    [Fact]
     public async Task Emisor_ReglasDeProduccionYDelCertificado()
     {
         var servicio = Configuracion();

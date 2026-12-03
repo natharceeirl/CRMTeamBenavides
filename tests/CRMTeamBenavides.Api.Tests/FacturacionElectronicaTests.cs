@@ -149,6 +149,7 @@ public class FacturacionElectronicaTests
             Assert.Equal(new[] { "Cuota001", "Cuota002" }, terminos.Skip(1).Take(2).Select(t => t.Element(Cbc + "PaymentMeansID")!.Value));
         }
         Assert.Equal("Detraccion", terminos[^1].Element(Cbc + "ID")!.Value);
+        Assert.Equal("020", terminos[^1].Element(Cbc + "PaymentMeansID")!.Value);
         Assert.Equal("12.00", terminos[^1].Element(Cbc + "PaymentPercent")!.Value);
         Assert.Equal("14.16", terminos[^1].Element(Cbc + "Amount")!.Value);
         Assert.Equal("PEN", terminos[^1].Element(Cbc + "Amount")!.Attribute("currencyID")!.Value);
