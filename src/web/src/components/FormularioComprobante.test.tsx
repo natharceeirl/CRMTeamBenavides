@@ -36,7 +36,7 @@ describe('formulario Ant Design de comprobantes', () => {
     await usuario.click(screen.getByRole('button', { name: 'Guardar comprobante' }))
     await vi.waitFor(() => expect(registrar).toHaveBeenCalledExactlyOnceWith({
       tipo: 'Boleta', serie: 'B001', numero: '123', metodoPagoPrincipal: null, observaciones: 'Prueba',
-      tieneDetraccion: false, condicionPago: 0,
+      tieneDetraccion: false, condicionPago: 0, detraccionCodigoBienServicio: null,
     }))
     expect(llamadas.some((llamada) => llamada.ruta === '/facturacion/detraccion-config')).toBe(false)
   })
@@ -52,11 +52,12 @@ describe('formulario Ant Design de comprobantes', () => {
     expect(await screen.findByText('00123456789')).toBeTruthy()
     expect(screen.getByText('001')).toBeTruthy()
     expect(screen.getByText('12%')).toBeTruthy()
-    expect(screen.getByText('037')).toBeTruthy()
+    expect(screen.getByText('020 · Mantenimiento y reparación de bienes muebles')).toBeTruthy()
     expect(screen.getByText('S/ 113.28')).toBeTruthy()
     await usuario.click(screen.getByRole('button', { name: 'Guardar comprobante' }))
     await vi.waitFor(() => expect(registrar).toHaveBeenCalledExactlyOnceWith({
       tipo: 'Factura', serie: null, numero: null, metodoPagoPrincipal: null, observaciones: null, tieneDetraccion: true, condicionPago: 0,
+      detraccionCodigoBienServicio: '020',
     }))
   })
 
@@ -84,6 +85,7 @@ describe('formulario Ant Design de comprobantes', () => {
     await usuario.click(screen.getByRole('button', { name: 'Guardar comprobante' }))
     await vi.waitFor(() => expect(registrar).toHaveBeenCalledExactlyOnceWith({
       tipo: 'Factura', serie: null, numero: null, metodoPagoPrincipal: null, observaciones: null, tieneDetraccion: true, condicionPago: 1,
+      detraccionCodigoBienServicio: '020',
       cuotas: [
         { numero: 1, monto: 400, fechaVencimiento: dayjs().add(1, 'day').format('YYYY-MM-DD') },
         { numero: 2, monto: 430.73, fechaVencimiento: dayjs().add(1, 'day').format('YYYY-MM-DD') },
@@ -132,13 +134,14 @@ describe('formulario Ant Design de comprobantes', () => {
     await usuario.click(screen.getByRole('button', { name: 'Guardar comprobante' }))
     await vi.waitFor(() => expect(registrar).toHaveBeenCalledExactlyOnceWith({
       tipo: 'Boleta', serie: null, numero: null, metodoPagoPrincipal: null, observaciones: null, tieneDetraccion: false, condicionPago: 1,
+      detraccionCodigoBienServicio: null,
       cuotas: [{ numero: 1, monto: 944, fechaVencimiento: dayjs().add(1, 'day').format('YYYY-MM-DD') }],
     }))
     await elegir(usuario, 'Forma de pago', 'Contado')
     await usuario.click(screen.getByRole('button', { name: 'Guardar comprobante' }))
     await vi.waitFor(() => expect(registrar).toHaveBeenCalledTimes(2))
     expect(registrar).toHaveBeenLastCalledWith({
-      tipo: 'Boleta', serie: null, numero: null, metodoPagoPrincipal: null, observaciones: null, tieneDetraccion: false, condicionPago: 0,
+      tipo: 'Boleta', serie: null, numero: null, metodoPagoPrincipal: null, observaciones: null, tieneDetraccion: false, condicionPago: 0, detraccionCodigoBienServicio: null,
     })
   })
 })

@@ -1,5 +1,6 @@
 import { Alert, Button, DatePicker, Form, Input, InputNumber, Select, Space } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
+import { useState } from 'react'
 import { useDetraccionConfig } from '../api/facturacion'
 import { useMetodosPago } from '../api/pagos'
 import type { RegistrarComprobanteRequest, VentaDetalleResponse } from '../api/tipos'
@@ -15,8 +16,19 @@ type Props = {
   onCancelar: () => void
 }
 
+const codigosBienServicio = [
+  { value: '020', label: '020 · Mantenimiento y reparación de bienes muebles' },
+  { value: '019', label: '019 · Arrendamiento de bienes' },
+  { value: '022', label: '022 · Otros servicios empresariales' },
+  { value: '037', label: '037 · Demás servicios gravados con el IGV' },
+]
+
 export function FormularioComprobante({ venta, guardando, error, onRegistrar, onCancelar }: Readonly<Props>) {
   const [formulario] = Form.useForm<CamposComprobante>()
+  const [codigoBuscado, setCodigoBuscado] = useState('')
+  const opcionesCodigoBienServicio = /^\d{3}$/.test(codigoBuscado) && !codigosBienServicio.some((opcion) => opcion.value === codigoBuscado)
+    ? [...codigosBienServicio, { value: codigoBuscado, label: codigoBuscado }]
+    : codigosBienServicio
   const tipo = Form.useWatch('tipo', formulario) ?? 'Boleta'
   const tieneDetraccion = Form.useWatch('tieneDetraccion', { form: formulario, preserve: true }) ?? sugiereDetraccion(venta.detalles)
   const condicionPago = Form.useWatch('condicionPago', formulario) ?? 0
@@ -53,6 +65,7 @@ export function FormularioComprobante({ venta, guardando, error, onRegistrar, on
       initialValues={{
         tipo: 'Boleta', serie: '', numero: '', metodoPagoPrincipal: null, observaciones: '',
         tieneDetraccion: sugiereDetraccion(venta.detalles), condicionPago: 0, cuotas: [],
+        detraccionCodigoBienServicio: '020',
       }}>
       <AvisoError error={error ?? (detraccion ? configuracion.error : null)} />
       <p className="texto-secundario">
@@ -85,11 +98,17 @@ export function FormularioComprobante({ venta, guardando, error, onRegistrar, on
         {detraccion && (
           <div className="ancho-completo">
             {sinCuenta && !configuracion.isPending && <Alert type="warning" showIcon title={avisoCuenta} />}
+            <Form.Item label="Código de bien/servicio (detracción)" name="detraccionCodigoBienServicio" className="ancho-completo"
+              rules={[{ required: true, pattern: /^\d{3}$/, message: 'Elige o escribe un código de 3 dígitos del Catálogo 54.' }]}>
+              <Select
+                showSearch={{ searchValue: codigoBuscado, onSearch: setCodigoBuscado, optionFilterProp: 'label' }}
+                onSelect={() => setCodigoBuscado('')}
+                options={opcionesCodigoBienServicio} />
+            </Form.Item>
             <table className="tabla-simple"><tbody>
               <tr><td>Cuenta de detracción</td><td>{configuracion.data?.cuentaBanco ?? 'Sin configurar'}</td></tr>
               <tr><td>Medio de pago</td><td>{configuracion.data?.medioPagoCodigo ?? '—'}</td></tr>
               <tr><td>Porcentaje</td><td>{configuracion.data ? `${configuracion.data.porcentaje}%` : '—'}</td></tr>
-              <tr><td>Código bien/servicio</td><td>{configuracion.data?.codigoBienServicio ?? '—'}</td></tr>
               <tr><td>Detracción</td><td>{configuracion.data ? soles(monto) : '—'}</td></tr>
             </tbody></table>
           </div>

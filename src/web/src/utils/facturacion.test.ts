@@ -65,6 +65,15 @@ describe('captura de comprobantes electrónicos', () => {
     expect(dentroPlazoBaja('2026-12-04T00:00:00', hoy)).toBe(false)
     expect(dentroPlazoBaja('invalida', hoy)).toBe(false)
   })
+
+  it('envía el código elegido solo para facturas con detracción y usa null si está vacío', () => {
+    expect(solicitudComprobante({ ...campos(), detraccionCodigoBienServicio: ' 037 ' }).detraccionCodigoBienServicio).toBe('037')
+    expect(solicitudComprobante({ ...campos(), detraccionCodigoBienServicio: '039' }).detraccionCodigoBienServicio).toBe('039')
+    expect(solicitudComprobante({ ...campos(), tieneDetraccion: false, detraccionCodigoBienServicio: '037' }).detraccionCodigoBienServicio).toBeNull()
+    expect(solicitudComprobante({ ...campos(), tipo: 'Boleta', detraccionCodigoBienServicio: '037' }).detraccionCodigoBienServicio).toBeNull()
+    expect(solicitudComprobante({ ...campos(), detraccionCodigoBienServicio: '   ' }).detraccionCodigoBienServicio).toBeNull()
+    expect(solicitudComprobante(campos()).detraccionCodigoBienServicio).toBeNull()
+  })
 })
 
 describe('notas electrónicas', () => {

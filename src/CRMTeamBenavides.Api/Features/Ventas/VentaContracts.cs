@@ -158,7 +158,9 @@ public record RegistrarComprobanteRequest(
     string? Observaciones = null,
     bool TieneDetraccion = false,
     CondicionPagoComprobante CondicionPago = CondicionPagoComprobante.Contado,
-    IReadOnlyList<CuotaComprobanteRequest>? Cuotas = null);
+    IReadOnlyList<CuotaComprobanteRequest>? Cuotas = null,
+    // Código del Catálogo 54 elegido; si viene vacío se usa "020" por defecto.
+    string? DetraccionCodigoBienServicio = null);
 
 public record CuotaComprobanteRequest(int Numero, decimal Monto, DateOnly FechaVencimiento);
 

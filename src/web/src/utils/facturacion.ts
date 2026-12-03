@@ -26,6 +26,7 @@ export type CamposComprobante = {
   metodoPagoPrincipal: string | null
   observaciones: string
   tieneDetraccion?: boolean
+  detraccionCodigoBienServicio?: string
   condicionPago: 0 | 1
   cuotas?: { monto: number | null; fechaVencimiento: Dayjs | null }[]
 }
@@ -58,6 +59,7 @@ export function solicitudComprobante(campos: CamposComprobante): RegistrarCompro
     metodoPagoPrincipal: campos.metodoPagoPrincipal || null,
     observaciones: campos.observaciones.trim() || null,
     tieneDetraccion: campos.tipo === 'Factura' && Boolean(campos.tieneDetraccion),
+    detraccionCodigoBienServicio: campos.tipo === 'Factura' && campos.tieneDetraccion ? (campos.detraccionCodigoBienServicio?.trim() || null) : null,
     condicionPago: campos.condicionPago,
     ...(campos.condicionPago === 1 ? {
       cuotas: (campos.cuotas ?? []).map((cuota, indice) => ({

@@ -2090,6 +2090,7 @@ export type RegistrarComprobanteRequest = {
   tieneDetraccion?: boolean
   condicionPago?: CondicionPagoComprobante
   cuotas?: CuotaComprobanteRequest[] | null
+  detraccionCodigoBienServicio?: string | null
 }
 
 export type RegistrarPagoRequest = {

@@ -143,6 +143,7 @@ public class ResumenDiarioYColaTests : IDisposable
         Assert.Equal(191.84m, resultado.Data.MontoNetoPendiente);
         Assert.Equal("001", resultado.Data.DetraccionMedioPagoCodigo);
         var comprobante = await _context.Comprobantes.SingleAsync();
+        Assert.Equal("020", comprobante.DetraccionCodigoBienServicio);
         var firmado = await File.ReadAllBytesAsync(Path.Combine(_carpeta, comprobante.XmlRutaRelativa!));
         Assert.True(FirmadorXml.VerificarFirma(firmado));
         var raiz = XDocument.Load(new MemoryStream(firmado)).Root!;
@@ -155,6 +156,51 @@ public class ResumenDiarioYColaTests : IDisposable
         Assert.Equal(new[] { "Credito", "Cuota001", "Cuota002" },
             terminos.Take(3).Select(t => t.Element(GeneradorUbl.Cbc + "PaymentMeansID")!.Value));
         Assert.Equal(comprobante.Id, (await _context.OutboxComprobantes.SingleAsync()).ComprobanteId);
+    }
+
+    [Theory]
+    [InlineData(null, "020")]
+    [InlineData("", "020")]
+    [InlineData("   ", "020")]
+    [InlineData("037", "037")]
+    [InlineData("039", "039")]
+    public async Task Registrar_FacturaConDetraccion_PersisteCodigoYLoIncluyeEnUbl(string? codigo, string esperado)
+    {
+        await AgregarEmisorAsync();
+        var emisor = await _context.EmisoresElectronicos.SingleAsync();
+        emisor.CuentaDetracciones = "CUENTA-BN-DE-PRUEBA";
+        await _context.SaveChangesAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
+            "Factura", TieneDetraccion: true, DetraccionCodigoBienServicio: codigo));
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        var comprobante = await _context.Comprobantes.AsNoTracking().SingleAsync();
+        Assert.Equal(esperado, comprobante.DetraccionCodigoBienServicio);
+        var raiz = XDocument.Load(Path.Combine(_carpeta, comprobante.XmlRutaRelativa!)).Root!;
+        var terminos = raiz.Elements(GeneradorUbl.Cac + "PaymentTerms").Single(t =>
+            t.Element(GeneradorUbl.Cbc + "ID")!.Value == CatalogosSunat.PaymentTermsDetraccion);
+        Assert.Equal(esperado, terminos.Element(GeneradorUbl.Cbc + "PaymentMeansID")!.Value);
+    }
+
+    [Theory]
+    [InlineData("12")]
+    [InlineData("ABC")]
+    public async Task Registrar_FacturaConDetraccionYCodigoInvalido_NoSeRegistra(string codigo)
+    {
+        await AgregarEmisorAsync();
+        var emisor = await _context.EmisoresElectronicos.SingleAsync();
+        emisor.CuentaDetracciones = "CUENTA-BN-DE-PRUEBA";
+        await _context.SaveChangesAsync();
+        var venta = await AgregarVentaAsync(ClienteRuc());
+
+        var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
+            "Factura", TieneDetraccion: true, DetraccionCodigoBienServicio: codigo));
+
+        Assert.False(resultado.IsSuccess);
+        Assert.Contains("3 dígitos", resultado.Error);
+        Assert.Empty(await _context.Comprobantes.ToListAsync());
     }
 
     [Fact]
