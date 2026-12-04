@@ -85,6 +85,7 @@ export const motivosDebito = [
 
 export type CamposNota = {
   tipoNota: 'NotaCredito' | 'NotaDebito'
+  serie: string
   codigoMotivo: string
   descripcion?: string
   items?: { detalleVentaId: string; cantidad: number }[]
@@ -93,12 +94,12 @@ export type CamposNota = {
 }
 
 export function solicitudNota(campos: CamposNota): EmitirNotaRequest {
+  const datos = { tipoNota: campos.tipoNota, serie: campos.serie.trim().toUpperCase(), codigoMotivo: campos.codigoMotivo }
   if (campos.tipoNota === 'NotaDebito') {
-    return { tipoNota: campos.tipoNota, codigoMotivo: campos.codigoMotivo, montoDebito: campos.montoDebito, debitoGravado: campos.debitoGravado }
+    return { ...datos, montoDebito: campos.montoDebito, debitoGravado: campos.debitoGravado }
   }
   return {
-    tipoNota: campos.tipoNota,
-    codigoMotivo: campos.codigoMotivo,
+    ...datos,
     descripcion: campos.descripcion?.trim() || null,
     ...(campos.codigoMotivo === '07' ? { items: (campos.items ?? []).filter((item) => item.cantidad > 0) } : {}),
   }

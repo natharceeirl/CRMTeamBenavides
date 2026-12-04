@@ -9,7 +9,7 @@ const campos = (): CamposComprobante => ({
   tieneDetraccion: true, condicionPago: 1, cuotas: [{ monto: 830.72, fechaVencimiento: manana() }],
 })
 const nota = (): CamposNota => ({
-  tipoNota: 'NotaCredito', codigoMotivo: '07', descripcion: '',
+  tipoNota: 'NotaCredito', serie: 'FC03', codigoMotivo: '07', descripcion: '',
   items: [{ detalleVentaId: 'detalle-1', cantidad: 1 }], montoDebito: null, debitoGravado: true,
 })
 
@@ -85,7 +85,7 @@ describe('notas electrónicas', () => {
   })
 
   it('envía motivo, importe y afectación del débito sin líneas de crédito', () => {
-    const debito = { ...nota(), tipoNota: 'NotaDebito' as const, codigoMotivo: '03', montoDebito: 20, debitoGravado: false }
-    expect(solicitudNota(debito)).toEqual({ tipoNota: 'NotaDebito', codigoMotivo: '03', montoDebito: 20, debitoGravado: false })
+    const debito = { ...nota(), tipoNota: 'NotaDebito' as const, serie: 'FD03', codigoMotivo: '03', montoDebito: 20, debitoGravado: false }
+    expect(solicitudNota(debito)).toEqual({ tipoNota: 'NotaDebito', serie: 'FD03', codigoMotivo: '03', montoDebito: 20, debitoGravado: false })
   })
 })
