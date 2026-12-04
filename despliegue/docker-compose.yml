@@ -67,6 +67,10 @@ services:
       Facturacion__CertificadoPassword: ${FACTURACION_CERTIFICADO_PASSWORD:-}
       Facturacion__ClaveSol: ${FACTURACION_CLAVE_SOL:-}
       Facturacion__AlgoritmoFirma: ${FACTURACION_ALGORITMO_FIRMA:-Sha256}
+      # Certificado (.pfx) y XML/CDR firmados van al volumen datos-api:/datos, no a la imagen:
+      # si no, se pierden al recrear el contenedor y configurar-emisor (run --rm) no los comparte.
+      Facturacion__RutaArchivos: /datos/comprobantes
+      Facturacion__RutaCertificados: /datos/certificados
       # Yamaha v3: integración de servicios de datos (Ventas, Stock, Servicio Técnico).
       # Permanece en "false" por defecto hasta tener credenciales y autorización para enviar.
       YamahaApi__Enabled: ${YAMAHA_ENABLED:-false}
