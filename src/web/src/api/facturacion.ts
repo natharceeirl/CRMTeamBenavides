@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { solicitar } from './http'
-import type { ComunicacionBajaRequest, DetraccionConfigResponse } from './tipos'
+import type { ComunicacionBajaRequest, DetraccionConfigResponse, RepresentacionFiscalResponse } from './tipos'
 
 // Contratos de Services/Facturacion que no genera el cliente de la API.
 export type ComprobantePendienteSunat = {
@@ -160,3 +160,6 @@ export function useDescartarComprobante() {
 
 export const rutaDescargaXml = (id: string) => `/comprobantes/${id}/xml`
 export const rutaDescargaCdr = (id: string) => `/comprobantes/${id}/cdr`
+
+export const obtenerRepresentacionFiscal = (ventaId: string) =>
+  solicitar<RepresentacionFiscalResponse | undefined>(`/ventas/${ventaId}/comprobante/representacion`)

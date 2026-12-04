@@ -28,6 +28,7 @@ public sealed record LineaDocumento
     public required string Descripcion { get; init; }
     public string? CodigoInterno { get; init; }
     public string? CodigoProductoSunat { get; init; }
+    public string? PlacaVehiculo { get; init; }
     public required string CodigoUnidad { get; init; }
     public required decimal Cantidad { get; init; }
     public required TipoAfectacionIgv Afectacion { get; init; }
@@ -114,6 +115,7 @@ public sealed record DocumentoElectronico
     public required EmisorDocumento Emisor { get; init; }
     public required ReceptorDocumento Receptor { get; init; }
     public required IReadOnlyList<LineaDocumento> Lineas { get; init; }
+    public string? NumeroOrdenServicio { get; init; }
 
     public string CodigoTipoOperacion { get; init; } = CatalogosSunat.OperacionVentaInterna;
     public DetraccionDocumento? Detraccion { get; init; }

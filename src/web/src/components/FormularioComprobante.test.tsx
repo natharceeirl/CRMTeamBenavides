@@ -93,6 +93,30 @@ describe('formulario Ant Design de comprobantes', () => {
     }))
   }, 10000)
 
+  it('aplica la tasa de 019 a la detracción y al neto que deben sumar las cuotas', async () => {
+    const { usuario, registrar } = preparar()
+    await elegir(usuario, 'Tipo de comprobante', 'Factura')
+    await screen.findByText('00123456789')
+    await elegir(usuario, 'Código de bien/servicio (detracción)', '019 · Arrendamiento de bienes')
+    expect(screen.getByText('10%')).toBeTruthy()
+    expect(screen.getByText('S/ 94.40')).toBeTruthy()
+    await elegir(usuario, 'Forma de pago', 'Crédito')
+    expect(screen.getByText('S/ 849.60')).toBeTruthy()
+    await usuario.click(screen.getByRole('button', { name: 'Agregar cuota' }))
+    const campo = screen.getByLabelText('Monto cuota 1')
+    await usuario.type(campo, '830.72')
+    await fechaCuota(usuario, 1)
+    await usuario.click(screen.getByRole('button', { name: 'Guardar comprobante' }))
+    expect(await screen.findByText(/La suma de las cuotas debe coincidir/)).toBeTruthy()
+    expect(registrar).not.toHaveBeenCalled()
+    await usuario.clear(campo)
+    await usuario.type(campo, '849.60')
+    await usuario.click(screen.getByRole('button', { name: 'Guardar comprobante' }))
+    await vi.waitFor(() => expect(registrar).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      detraccionCodigoBienServicio: '019', cuotas: [expect.objectContaining({ monto: 849.60 })],
+    })))
+  }, 10000)
+
   it.each(['', '0', '-1'])('exige un monto de cuota positivo: "%s"', async (monto) => {
     const { usuario, registrar } = preparar()
     await elegir(usuario, 'Forma de pago', 'Crédito')

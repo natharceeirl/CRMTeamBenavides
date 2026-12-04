@@ -4,13 +4,50 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { apiFalsa, montar, usuarioConSesion } from '../test/pantalla'
-import { comprobanteFacturacion, configDetraccion, ventaFacturacion } from '../test/facturacion'
+import { comprobanteFacturacion, configDetraccion, representacionFacturacion, ventaFacturacion } from '../test/facturacion'
 import * as descargas from '../utils/descarga'
+import * as impresion from '../utils/impresion'
 import { ModalDetalleVenta } from './ModalDetalleVenta'
 
 const montarDetalle = () => montar(<ModalDetalleVenta ventaId="venta-1" abierto onCerrar={() => undefined} />)
 
 describe('acciones SUNAT en el detalle de venta', () => {
+  it('imprime la representación firmada aunque la venta y la empresa tengan datos editados', async () => {
+    const usuario = userEvent.setup()
+    const fiscal = representacionFacturacion()
+    const datos = ventaFacturacion({
+      clienteNombre: 'Cliente editado', numeroOrdenServicio: 'OS-EDITADA', comprobante: comprobanteFacturacion(),
+    })
+    const { llamadas } = apiFalsa({
+      ...usuarioConSesion({ permisos: ['ventas.ver'] }),
+      'GET /ventas/venta-1': datos, 'GET /configuracion/empresa': { razonSocial: 'Empresa editada' },
+      'GET /ventas/venta-1/comprobante/representacion': fiscal,
+    })
+    const abrir = vi.spyOn(impresion, 'abrirDocumento').mockResolvedValue(undefined)
+    montarDetalle()
+    await usuario.click(await screen.findByRole('button', { name: 'Ver e imprimir' }))
+    const html = await abrir.mock.calls[0][0]()
+    expect(llamadas).toContainEqual(expect.objectContaining({ ruta: '/ventas/venta-1/comprobante/representacion' }))
+    expect(html).toContain(fiscal.receptor.direccion)
+    expect(html).toContain('A1B-234')
+    expect(html).toContain('OS-000024')
+    expect(html).not.toMatch(/Cliente editado|Empresa editada|OS-EDITADA|Registro interno/)
+  })
+
+  it('conserva la vista previa interna mientras el comprobante no tiene XML firmado', async () => {
+    const usuario = userEvent.setup()
+    apiFalsa({
+      ...usuarioConSesion({ permisos: ['ventas.ver'] }),
+      'GET /ventas/venta-1': ventaFacturacion({ comprobante: comprobanteFacturacion({ estadoSunat: 'NoEnviado' }) }),
+      'GET /configuracion/empresa': {},
+      'GET /ventas/venta-1/comprobante/representacion': () => new Response(null, { status: 204 }),
+    })
+    const abrir = vi.spyOn(impresion, 'abrirDocumento').mockResolvedValue(undefined)
+    montarDetalle()
+    await usuario.click(await screen.findByRole('button', { name: 'Ver e imprimir' }))
+    expect(await abrir.mock.calls[0][0]()).toContain('Registro interno de Team Benavides')
+  })
+
   it('permite a Gerencia descartar un comprobante NoEnviado y volver a registrarlo', async () => {
     const usuario = userEvent.setup()
     const datos = ventaFacturacion({ detalles: [], comprobante: comprobanteFacturacion({ estado: 'Emitido', estadoSunat: 'NoEnviado' }) })

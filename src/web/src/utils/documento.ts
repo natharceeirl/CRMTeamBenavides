@@ -7,7 +7,7 @@ import { escaparHtml } from './impresion'
  * los tokens y las fuentes de la marca. Trae su botón de imprimir, que no sale
  * en el papel.
  */
-export function documentoImprimible(titulo: string, cuerpo: string): string {
+export function documentoImprimible(titulo: string, cuerpo: string, estilos = ''): string {
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -56,6 +56,7 @@ export function documentoImprimible(titulo: string, cuerpo: string): string {
     .acciones { display: none; }
     tr, .seccion { break-inside: avoid; }
   }
+${estilos}
 </style>
 </head>
 <body>

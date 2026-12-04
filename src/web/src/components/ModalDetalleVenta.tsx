@@ -13,7 +13,7 @@ import {
   useVenta,
 } from '../api/ventas'
 import { tieneSaldo, useRegistrarPagoVenta } from '../api/pagos'
-import { rutaDescargaCdr, rutaDescargaXml, useComunicarBaja, useDescartarComprobante, useEmitirComprobante } from '../api/facturacion'
+import { obtenerRepresentacionFiscal, rutaDescargaCdr, rutaDescargaXml, useComunicarBaja, useDescartarComprobante, useEmitirComprobante } from '../api/facturacion'
 import { GERENCIA, nombresGerencia } from '../api/ordenes'
 import { useConfiguracionEmpresa } from '../api/configuracion'
 import { etiquetaAfectacion, nombresTipoItem, type DetalleVentaResponse, type RegistrarComprobanteRequest } from '../api/tipos'
@@ -30,6 +30,7 @@ import { fechaDia, fechaHora, importe, referenciaOrden, soles } from '../utils/f
 import { descargarArchivo } from '../utils/descarga'
 import { dentroPlazoBaja, estadosAceptados, estadosConCdr, estadosConEmision } from '../utils/facturacion'
 import { htmlComprobante } from '../utils/comprobante'
+import { htmlComprobanteFiscal } from '../utils/comprobanteFiscal'
 import { abrirDocumento } from '../utils/impresion'
 
 type Props = {
@@ -172,7 +173,10 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
   const handleImprimir = () => {
     if (!datos) return
     setErrorImpresion(null)
-    abrirDocumento(async () => htmlComprobante(datos, empresa.data, numeroOrden)).catch(setErrorImpresion)
+    abrirDocumento(async () => {
+      const fiscal = await obtenerRepresentacionFiscal(datos.id)
+      return fiscal ? htmlComprobanteFiscal(fiscal) : htmlComprobante(datos, empresa.data, numeroOrden)
+    }).catch(setErrorImpresion)
   }
 
   const confirmada = datos?.estadoId === ESTADO_VENTA.confirmada

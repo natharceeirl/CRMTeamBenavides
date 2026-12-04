@@ -20,6 +20,7 @@ public static class GeneradorUbl
 
     /// <summary>Id de <c>ds:Signature</c>; <c>cac:Signature</c> lo referencia como <c>#SignatureSP</c>.</summary>
     public const string IdFirma = "SignatureSP";
+    internal const string PrefijoNotaOrdenServicio = "Orden de servicio: ";
 
     public static XmlDocument GenerarInvoice(DocumentoElectronico doc)
     {
@@ -76,6 +77,11 @@ public static class GeneradorUbl
         if (doc.Detraccion is not null)
         {
             yield return Leyenda(CatalogosSunat.LeyendaDetraccion, CatalogosSunat.TextoDetraccion);
+        }
+
+        if (!string.IsNullOrWhiteSpace(doc.NumeroOrdenServicio))
+        {
+            yield return new XElement(Cbc + "Note", PrefijoNotaOrdenServicio + doc.NumeroOrdenServicio.Trim());
         }
     }
 
@@ -236,6 +242,14 @@ public static class GeneradorUbl
         {
             item.Add(new XElement(Cac + "CommodityClassification",
                 new XElement(Cbc + "ItemClassificationCode", linea.CodigoProductoSunat)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(linea.PlacaVehiculo))
+        {
+            item.Add(new XElement(Cac + "AdditionalItemProperty",
+                new XElement(Cbc + "Name", "Número de Placa"),
+                new XElement(Cbc + "NameCode", CatalogosSunat.AtributoNumeroPlaca),
+                new XElement(Cbc + "Value", linea.PlacaVehiculo)));
         }
 
         return new XElement(Cac + "InvoiceLine",

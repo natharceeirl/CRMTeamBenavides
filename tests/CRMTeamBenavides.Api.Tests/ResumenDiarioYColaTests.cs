@@ -123,8 +123,11 @@ public class ResumenDiarioYColaTests : IDisposable
         Assert.Equal(EstadoOutboxComprobante.Pendiente, trabajo.Estado);
     }
 
-    [Fact]
-    public async Task Registrar_FacturaConDetraccionYCredito_FirmaSnapshotYEncola()
+    [Theory]
+    [InlineData(null, "020", 12, "26.16", "191.84", "91.84")]
+    [InlineData("019", "019", 10, "21.80", "196.20", "96.20")]
+    public async Task Registrar_FacturaConDetraccionYCredito_AplicaLaTasaACuotasYFirma(
+        string? codigo, string codigoEsperado, int tasa, string importeDetraccion, string netoEsperado, string cuotaFinal)
     {
         await AgregarEmisorAsync();
         var emisor = await _context.EmisoresElectronicos.SingleAsync();
@@ -136,15 +139,17 @@ public class ResumenDiarioYColaTests : IDisposable
 
         var resultado = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(
             "Factura", TieneDetraccion: true, CondicionPago: CondicionPagoComprobante.Credito,
-            Cuotas: [new(2, 91.84m, vencimiento.AddMonths(1)), new(1, 100m, vencimiento)]));
+            Cuotas: [new(2, System.Xml.XmlConvert.ToDecimal(cuotaFinal), vencimiento.AddMonths(1)), new(1, 100m, vencimiento)],
+            DetraccionCodigoBienServicio: codigo));
 
         Assert.True(resultado.IsSuccess, resultado.Error);
         Assert.Equal("EnColaEnvio", resultado.Data!.EstadoSunat);
-        Assert.Equal(26.16m, resultado.Data.DetraccionMonto);
-        Assert.Equal(191.84m, resultado.Data.MontoNetoPendiente);
+        Assert.Equal((decimal)tasa, resultado.Data.DetraccionPorcentaje);
+        Assert.Equal(System.Xml.XmlConvert.ToDecimal(importeDetraccion), resultado.Data.DetraccionMonto);
+        Assert.Equal(System.Xml.XmlConvert.ToDecimal(netoEsperado), resultado.Data.MontoNetoPendiente);
         Assert.Equal("001", resultado.Data.DetraccionMedioPagoCodigo);
         var comprobante = await _context.Comprobantes.SingleAsync();
-        Assert.Equal("020", comprobante.DetraccionCodigoBienServicio);
+        Assert.Equal(codigoEsperado, comprobante.DetraccionCodigoBienServicio);
         var firmado = await File.ReadAllBytesAsync(Path.Combine(_carpeta, comprobante.XmlRutaRelativa!));
         Assert.True(FirmadorXml.VerificarFirma(firmado));
         var raiz = XDocument.Load(new MemoryStream(firmado)).Root!;
@@ -152,7 +157,7 @@ public class ResumenDiarioYColaTests : IDisposable
         Assert.Equal("CUENTA-BN-DE-PRUEBA", raiz.Element(GeneradorUbl.Cac + "PaymentMeans")!
             .Element(GeneradorUbl.Cac + "PayeeFinancialAccount")!.Element(GeneradorUbl.Cbc + "ID")!.Value);
         var terminos = raiz.Elements(GeneradorUbl.Cac + "PaymentTerms").ToList();
-        Assert.Equal(new[] { "191.84", "100.00", "91.84", "26.16" },
+        Assert.Equal(new[] { netoEsperado, "100.00", cuotaFinal, importeDetraccion },
             terminos.Select(t => t.Element(GeneradorUbl.Cbc + "Amount")!.Value));
         Assert.Equal(new[] { "Credito", "Cuota001", "Cuota002" },
             terminos.Take(3).Select(t => t.Element(GeneradorUbl.Cbc + "PaymentMeansID")!.Value));
@@ -164,7 +169,7 @@ public class ResumenDiarioYColaTests : IDisposable
     [InlineData("", "020")]
     [InlineData("   ", "020")]
     [InlineData("037", "037")]
-    [InlineData("039", "039")]
+    [InlineData("022", "022")]
     public async Task Registrar_FacturaConDetraccion_PersisteCodigoYLoIncluyeEnUbl(string? codigo, string esperado)
     {
         await AgregarEmisorAsync();
@@ -188,6 +193,7 @@ public class ResumenDiarioYColaTests : IDisposable
     [Theory]
     [InlineData("12")]
     [InlineData("ABC")]
+    [InlineData("039")]
     public async Task Registrar_FacturaConDetraccionYCodigoInvalido_NoSeRegistra(string codigo)
     {
         await AgregarEmisorAsync();
@@ -200,8 +206,54 @@ public class ResumenDiarioYColaTests : IDisposable
             "Factura", TieneDetraccion: true, DetraccionCodigoBienServicio: codigo));
 
         Assert.False(resultado.IsSuccess);
-        Assert.Contains("3 dígitos", resultado.Error);
+        Assert.Contains("no está habilitado", resultado.Error);
         Assert.Empty(await _context.Comprobantes.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Reimpresion_DeFacturaDeTaller_ConservaPlacaYDireccionDelXmlFirmado()
+    {
+        await AgregarEmisorAsync();
+        var cliente = ClienteRuc();
+        cliente.Direccion = "Dirección original";
+        var venta = await AgregarVentaAsync(cliente);
+        var vehiculo = new Vehiculo { ClienteId = cliente.Id, Placa = "A1B-234" };
+        var orden = new OrdenServicio
+        {
+            ClienteId = cliente.Id,
+            Vehiculo = vehiculo,
+            NumeroOrden = "OS-000024"
+        };
+        _context.OrdenesServicio.Add(orden);
+        venta.OrdenServicio = orden;
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var emitido = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
+        Assert.True(emitido.IsSuccess, emitido.Error);
+        var comprobante = await _context.Comprobantes.AsNoTracking().SingleAsync();
+        var ruta = comprobante.XmlRutaRelativa!;
+        var firmado = (await Almacenamiento.LeerAsync(ruta))!;
+        Assert.True(FirmadorXml.VerificarFirma(firmado));
+        var xml = XDocument.Load(new MemoryStream(firmado));
+        var cac = GeneradorUbl.Cac;
+        var cbc = GeneradorUbl.Cbc;
+        var propiedad = Assert.Single(xml.Descendants(cac + "AdditionalItemProperty"));
+        Assert.Equal("5010", propiedad.Element(cbc + "NameCode")!.Value);
+        Assert.Equal("Número de Placa", propiedad.Element(cbc + "Name")!.Value);
+        Assert.Equal("A1B-234", propiedad.Element(cbc + "Value")!.Value);
+
+        (await _context.Clientes.SingleAsync()).Direccion = "Dirección editada";
+        (await _context.Vehiculos.SingleAsync()).Placa = "Z9Z-999";
+        (await _context.OrdenesServicio.SingleAsync()).NumeroOrden = "OS-000025";
+        await _context.SaveChangesAsync();
+
+        var reimpresion = RepresentacionFiscal.Leer((await Almacenamiento.LeerAsync(ruta))!);
+        Assert.Equal("Dirección original", reimpresion.Receptor.Direccion);
+        Assert.Equal("OS-000024", reimpresion.NumeroOrdenServicio);
+        Assert.Null(Assert.Single(reimpresion.Lineas, l => l.Unidad == "NIU").Placa);
+        Assert.Equal("A1B-234", Assert.Single(reimpresion.Lineas, l => l.Unidad == "ZZ").Placa);
+        Assert.Equal(comprobante.HashFirma, reimpresion.DigestValue);
     }
 
     [Fact]

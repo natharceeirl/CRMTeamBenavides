@@ -874,8 +874,20 @@ export type TipoUnidad = 0 | 1 | 2 | 3 | 4 | 5
 
 // ── Facturacion ─────────────────────────────────────────────────────────────
 
+export type BienServicioDetraccion = {
+  codigo: string
+  descripcion: string
+  porcentaje: number
+}
+
 export type ComunicacionBajaRequest = {
   motivo: string
+}
+
+export type CuotaRepresentacionFiscal = {
+  numero: string
+  vencimiento: string
+  importe: number
 }
 
 export type DetraccionConfigResponse = {
@@ -883,6 +895,57 @@ export type DetraccionConfigResponse = {
   medioPagoCodigo: string
   porcentaje: number
   codigoBienServicio: string
+  codigosHabilitados: BienServicioDetraccion[]
+}
+
+export type DetraccionRepresentacionFiscal = {
+  codigo: string
+  tasa: number
+  importe: number
+  cuenta: string
+}
+
+export type LineaRepresentacionFiscal = {
+  descripcion: string
+  cantidad: string
+  unidad: string | null
+  placa: string | null
+  precioUnitario: number
+  igv: number
+  importe: number
+  esGratuita: boolean
+}
+
+export type ParteRepresentacionFiscal = {
+  tipoDocumento: string
+  numeroDocumento: string
+  razonSocial: string
+  direccion: string | null
+}
+
+export type RepresentacionFiscalResponse = {
+  tipoDocumento: string
+  serie: string
+  numero: string
+  fechaEmision: string
+  moneda: string
+  emisor: ParteRepresentacionFiscal
+  receptor: ParteRepresentacionFiscal
+  numeroOrdenServicio: string | null
+  lineas: LineaRepresentacionFiscal[]
+  gravadas: number
+  exoneradas: number
+  inafectas: number
+  gratuitas: number
+  igv: string
+  total: string
+  importeEnLetras: string
+  formaPago: string
+  netoPendiente: number | null
+  cuotas: CuotaRepresentacionFiscal[]
+  detraccion: DetraccionRepresentacionFiscal | null
+  digestValue: string
+  estadoDocumento: string | null
 }
 
 // ── Fotos ───────────────────────────────────────────────────────────────────

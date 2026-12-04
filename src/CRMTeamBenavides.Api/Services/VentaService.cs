@@ -1502,6 +1502,7 @@ public class VentaService : IVentaService
         {
             var ahora = DateTime.UtcNow;
             EmisorElectronico? emisor = null;
+            CatalogosSunat.BienServicioDetraccion? bienServicioDetraccion = null;
             decimal? detraccionMonto = null;
             if (request.TieneDetraccion)
             {
@@ -1517,14 +1518,17 @@ public class VentaService : IVentaService
                         "Configura la cuenta de detracción del emisor antes de emitir una factura con detracción.");
                 }
 
-                if (!string.IsNullOrWhiteSpace(request.DetraccionCodigoBienServicio) &&
-                    !System.Text.RegularExpressions.Regex.IsMatch(request.DetraccionCodigoBienServicio, @"^\d{3}$"))
+                var codigo = string.IsNullOrWhiteSpace(request.DetraccionCodigoBienServicio)
+                    ? CatalogosSunat.DetraccionCodigoBienServicioDefecto
+                    : request.DetraccionCodigoBienServicio.Trim();
+                bienServicioDetraccion = CatalogosSunat.DetraccionesHabilitadas.FirstOrDefault(bien => bien.Codigo == codigo);
+                if (bienServicioDetraccion is null)
                 {
                     return ServiceResult<ComprobanteResponse>.Invalid(
-                        "El código de bien/servicio de detracción debe tener 3 dígitos (Catálogo 54).");
+                        "El código de bien/servicio de detracción no está habilitado. Elige un código del catálogo disponible.");
                 }
 
-                detraccionMonto = decimal.Round(venta.Total * CatalogosSunat.DetraccionPorcentajeDefecto / 100m,
+                detraccionMonto = decimal.Round(venta.Total * bienServicioDetraccion.Porcentaje / 100m,
                     2, MidpointRounding.AwayFromZero);
             }
 
@@ -1591,12 +1595,8 @@ public class VentaService : IVentaService
                 OrdenServicioId      = venta.OrdenServicioId,
                 TieneDetraccion      = request.TieneDetraccion,
                 CodigoTipoOperacion  = request.TieneDetraccion ? CatalogosSunat.OperacionSujetaDetraccion : CatalogosSunat.OperacionVentaInterna,
-                DetraccionCodigoBienServicio = request.TieneDetraccion
-                    ? (string.IsNullOrWhiteSpace(request.DetraccionCodigoBienServicio)
-                        ? CatalogosSunat.DetraccionCodigoBienServicioDefecto
-                        : request.DetraccionCodigoBienServicio.Trim())
-                    : null,
-                DetraccionPorcentaje = request.TieneDetraccion ? CatalogosSunat.DetraccionPorcentajeDefecto : null,
+                DetraccionCodigoBienServicio = bienServicioDetraccion?.Codigo,
+                DetraccionPorcentaje = bienServicioDetraccion?.Porcentaje,
                 DetraccionMonto      = detraccionMonto,
                 DetraccionCuentaBanco = request.TieneDetraccion ? emisor!.CuentaDetracciones : null,
                 DetraccionMedioPagoCodigo = request.TieneDetraccion

@@ -44,8 +44,14 @@ public class FacturacionEndpointsTests
         using var respuesta = await cliente.GetAsync("/api/facturacion/detraccion-config");
 
         Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
-        Assert.Equal(new DetraccionConfigResponse("CUENTA-BN-DE-PRUEBA", esperado, 12m, "020"),
-            await respuesta.Content.ReadFromJsonAsync<DetraccionConfigResponse>());
+        var datos = await respuesta.Content.ReadFromJsonAsync<DetraccionConfigResponse>();
+        Assert.NotNull(datos);
+        Assert.Equal("CUENTA-BN-DE-PRUEBA", datos.CuentaBanco);
+        Assert.Equal(esperado, datos.MedioPagoCodigo);
+        Assert.Equal("020", datos.CodigoBienServicio);
+        Assert.Equal(12m, datos.Porcentaje);
+        Assert.Equal(new[] { ("019", 10m), ("020", 12m), ("022", 12m), ("037", 12m) },
+            datos.CodigosHabilitados.Select(c => (c.Codigo, c.Porcentaje)));
     }
 
     [Theory]
@@ -68,8 +74,10 @@ public class FacturacionEndpointsTests
         using var respuesta = await cliente.GetAsync("/api/facturacion/detraccion-config");
 
         Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
-        Assert.Equal(new DetraccionConfigResponse(null, "001", 12m, "020"),
-            await respuesta.Content.ReadFromJsonAsync<DetraccionConfigResponse>());
+        var datos = await respuesta.Content.ReadFromJsonAsync<DetraccionConfigResponse>();
+        Assert.NotNull(datos);
+        Assert.Null(datos.CuentaBanco);
+        Assert.Equal("001", datos.MedioPagoCodigo);
     }
 
     [Theory]

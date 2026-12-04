@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import type { ComprobanteResponse, DetalleVentaResponse, DetraccionConfigResponse, VentaDetalleResponse } from '../api/tipos'
+import type { ComprobanteResponse, DetalleVentaResponse, DetraccionConfigResponse, RepresentacionFiscalResponse, VentaDetalleResponse } from '../api/tipos'
 
 export const detalleFacturacion = (cambios: Partial<DetalleVentaResponse> = {}): DetalleVentaResponse => ({
   id: 'detalle-1', productoId: null, productoCodigo: null, productoNombre: 'Mantenimiento', cantidad: 2,
@@ -33,5 +33,27 @@ export const ventaFacturacion = (cambios: Partial<VentaDetalleResponse> = {}): V
 })
 
 export const configDetraccion: DetraccionConfigResponse = {
-  cuentaBanco: '00123456789', medioPagoCodigo: '001', porcentaje: 12, codigoBienServicio: '037',
+  cuentaBanco: '00123456789', medioPagoCodigo: '001', porcentaje: 12, codigoBienServicio: '020',
+  codigosHabilitados: [
+    { codigo: '019', descripcion: 'Arrendamiento de bienes', porcentaje: 10 },
+    { codigo: '020', descripcion: 'Mantenimiento y reparación de bienes muebles', porcentaje: 12 },
+    { codigo: '022', descripcion: 'Otros servicios empresariales', porcentaje: 12 },
+    { codigo: '037', descripcion: 'Demás servicios gravados con el IGV', porcentaje: 12 },
+  ],
 }
+
+export const representacionFacturacion = (): RepresentacionFiscalResponse => ({
+  tipoDocumento: '01', serie: 'F003', numero: '20', fechaEmision: '2026-12-03', moneda: 'PEN',
+  emisor: { tipoDocumento: '6', numeroDocumento: '20455687765', razonSocial: 'Taller original', direccion: 'Local original' },
+  receptor: { tipoDocumento: '6', numeroDocumento: '20100066603', razonSocial: 'Cliente original', direccion: 'Dirección original' },
+  numeroOrdenServicio: 'OS-000024',
+  lineas: [
+    { descripcion: 'Servicio firmado', cantidad: '1', unidad: 'ZZ', placa: 'A1B-234',
+      precioUnitario: 1000, igv: 180, importe: 1180, esGratuita: false },
+  ],
+  gravadas: 1000, exoneradas: 0, inafectas: 0, gratuitas: 0,
+  igv: '180.00', total: '1180.00', importeEnLetras: 'MIL CIENTO OCHENTA CON 00/100 SOLES',
+  formaPago: 'Credito', netoPendiente: 1062, cuotas: [{ numero: '001', vencimiento: '2026-12-15', importe: 1062 }],
+  detraccion: { codigo: '019', tasa: 10, importe: 118, cuenta: '00101221911' },
+  digestValue: 'dmFsb3ItcmVzdW1lbg==', estadoDocumento: null,
+})

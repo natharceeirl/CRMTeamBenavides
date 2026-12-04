@@ -1,8 +1,10 @@
 using System.Security.Claims;
+using System.Xml;
 using CRMTeamBenavides.Api.Configuration.Autorizacion;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Api.Services.Facturacion;
 using CRMTeamBenavides.Data;
+using CRMTeamBenavides.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace CRMTeamBenavides.Api.Features.Facturacion;
@@ -122,11 +124,61 @@ public static class FacturacionEndpoints
                 emisor?.CuentaDetracciones,
                 emisor?.MedioPagoDetraccionCodigo ?? CatalogosSunat.DetraccionMedioPagoDefecto,
                 CatalogosSunat.DetraccionPorcentajeDefecto,
-                CatalogosSunat.DetraccionCodigoBienServicioDefecto));
+                CatalogosSunat.DetraccionCodigoBienServicioDefecto,
+                CatalogosSunat.DetraccionesHabilitadas));
         })
         .WithTags("Facturación electrónica")
         .RequireAuthorization(PermisosDefinidos.VentasCrear)
         .WithName("ObtenerDetraccionConfig");
+
+        app.MapGet("/api/ventas/{id:guid}/comprobante/representacion", async (
+            Guid id, ClaimsPrincipal usuario, ApplicationDbContext context,
+            IAlmacenamientoComprobantes almacenamiento, CancellationToken ct) =>
+        {
+            var acceso = await UserIsolationHelper.ResolverContextoAsync(usuario, context, ct);
+            if (!acceso.EsStaff)
+            {
+                return Results.Forbid();
+            }
+
+            var comprobante = await context.Comprobantes.AsNoTracking()
+                .Where(c => c.Activo && c.VentaId == id && c.Venta != null && c.Venta.Activo)
+                .Select(c => new { c.Estado, c.EstadoSunat, c.XmlRutaRelativa, c.XmlHashSha256 })
+                .SingleOrDefaultAsync(ct);
+            if (comprobante is null)
+            {
+                return Results.NotFound();
+            }
+            if (string.IsNullOrEmpty(comprobante.XmlRutaRelativa))
+            {
+                return comprobante.EstadoSunat == EstadoSunat.NoEnviado ? Results.NoContent() : Results.NotFound();
+            }
+
+            var xml = await almacenamiento.LeerAsync(comprobante.XmlRutaRelativa, ct);
+            if (xml is null || !string.Equals(AlmacenamientoComprobantesLocal.Sha256(xml),
+                    comprobante.XmlHashSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Problem("El XML firmado no está disponible o su integridad no coincide.");
+            }
+
+            var estado = comprobante.Estado == "Anulado" ? "ANULADO" : comprobante.EstadoSunat switch
+            {
+                EstadoSunat.Rechazado => "RECHAZADO POR SUNAT",
+                EstadoSunat.DadoDeBaja => "DADO DE BAJA",
+                _ => null
+            };
+            try
+            {
+                return Results.Ok(RepresentacionFiscal.Leer(xml, estado));
+            }
+            catch (Exception ex) when (ex is XmlException or InvalidDataException or FormatException or OverflowException)
+            {
+                return Results.Problem("No se pudo leer la representación fiscal del XML firmado.");
+            }
+        })
+        .WithTags("Facturación electrónica")
+        .RequireAuthorization(PermisosDefinidos.VentasVer)
+        .WithName("ObtenerRepresentacionFiscal");
     }
 
     private static Guid? UsuarioId(ClaimsPrincipal usuario)
@@ -140,4 +192,6 @@ public static class FacturacionEndpoints
 public sealed record ComunicacionBajaRequest(string Motivo);
 
 /// <summary>Datos de detracción del emisor para registrar un comprobante.</summary>
-public sealed record DetraccionConfigResponse(string? CuentaBanco, string MedioPagoCodigo, decimal Porcentaje, string CodigoBienServicio);
+public sealed record DetraccionConfigResponse(
+    string? CuentaBanco, string MedioPagoCodigo, decimal Porcentaje, string CodigoBienServicio,
+    IReadOnlyList<CatalogosSunat.BienServicioDetraccion> CodigosHabilitados);

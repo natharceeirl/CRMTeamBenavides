@@ -28,6 +28,19 @@ public static class CatalogosSunat
     public const string DetraccionCodigoBienServicioDefecto = "020";
     public const decimal DetraccionPorcentajeDefecto = 12.00m;
 
+    public sealed record BienServicioDetraccion(string Codigo, string Descripcion, decimal Porcentaje);
+
+    public static IReadOnlyList<BienServicioDetraccion> DetraccionesHabilitadas { get; } = Array.AsReadOnly<BienServicioDetraccion>(
+    [
+        new("019", "Arrendamiento de bienes", 10m),
+        new(DetraccionCodigoBienServicioDefecto, "Mantenimiento y reparación de bienes muebles", DetraccionPorcentajeDefecto),
+        new("022", "Otros servicios empresariales", 12m),
+        new("037", "Demás servicios gravados con el IGV", 12m)
+    ]);
+
+    /// <summary>Catálogo 55: número de placa del vehículo.</summary>
+    public const string AtributoNumeroPlaca = "5010";
+
     /// <summary>Catálogo 59: depósito en cuenta.</summary>
     public const string DetraccionMedioPagoDefecto = "001";
 

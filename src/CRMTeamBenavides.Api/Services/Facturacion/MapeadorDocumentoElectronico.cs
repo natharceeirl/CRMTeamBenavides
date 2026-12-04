@@ -129,6 +129,7 @@ public static partial class MapeadorDocumentoElectronico
                 emisor.CodigoEstablecimiento.Trim()),
             Receptor = receptor!,
             Lineas = lineas,
+            NumeroOrdenServicio = comprobante.Venta.OrdenServicio?.NumeroOrden,
             CodigoTipoOperacion = comprobante.TieneDetraccion ? CatalogosSunat.OperacionSujetaDetraccion
                 : comprobante.CodigoTipoOperacion ?? CatalogosSunat.OperacionVentaInterna,
             Detraccion = comprobante.TieneDetraccion ? new DetraccionDocumento(
@@ -185,6 +186,7 @@ public static partial class MapeadorDocumentoElectronico
         }
 
         var lineas = new List<LineaDocumento>(detalles.Count);
+        var placa = venta.OrdenServicio?.Vehiculo?.Placa?.Trim();
         foreach (var detalle in detalles)
         {
             if (detalle.Cantidad <= 0)
@@ -200,6 +202,7 @@ public static partial class MapeadorDocumentoElectronico
                 Descripcion = Descripcion(detalle, descripcionesOrigen, seriesPorLinea),
                 CodigoInterno = detalle.Producto?.Codigo,
                 CodigoProductoSunat = detalle.Producto?.CodigoProductoSunat,
+                PlacaVehiculo = detalle.TipoItem == TipoItemServicio.Repuesto ? null : placa,
                 CodigoUnidad = EsBien(detalle)
                     ? (string.IsNullOrWhiteSpace(detalle.Producto!.CodigoUnidadSunat) ? CatalogosSunat.UnidadBien : detalle.Producto.CodigoUnidadSunat.Trim())
                     : CatalogosSunat.UnidadServicio,
