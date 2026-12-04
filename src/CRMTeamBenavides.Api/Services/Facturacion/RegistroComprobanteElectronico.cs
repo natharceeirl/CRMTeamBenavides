@@ -163,20 +163,24 @@ public sealed class RegistroComprobanteElectronico(
 
     public async Task<string?> EmitirNotaAnulacionAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default)
     {
-        var estado = await context.Comprobantes
+        var comprobante = await context.Comprobantes
             .Where(c => c.Id == comprobanteId)
-            .Select(c => (EstadoSunat?)c.EstadoSunat)
+            .Select(c => new { c.Tipo, c.EstadoSunat })
             .FirstOrDefaultAsync(ct);
 
         // Solo necesita nota de crédito lo que SUNAT llegó a aceptar; lo que nunca se envió no acredita nada.
-        if (estado is not (EstadoSunat.Aceptado or EstadoSunat.AceptadoConObservaciones))
+        if (comprobante?.EstadoSunat is not (EstadoSunat.Aceptado or EstadoSunat.AceptadoConObservaciones))
         {
             return null;
         }
 
+        // La anulación continúa el talonario 03 aunque el comprobante sea de una serie anterior.
+        var serie = string.Equals(comprobante.Tipo, nameof(TipoComprobante.Boleta), StringComparison.OrdinalIgnoreCase)
+            ? SerieComprobanteService.SerieNotaCreditoBoleta
+            : SerieComprobanteService.SerieNotaCreditoFactura;
         var resultado = await notas.EmitirNotaAsync(
             comprobanteId,
-            new EmitirNotaRequest(nameof(TipoComprobante.NotaCredito), CatalogosSunat.NcAnulacionOperacion),
+            new EmitirNotaRequest(nameof(TipoComprobante.NotaCredito), CatalogosSunat.NcAnulacionOperacion, Serie: serie),
             usuarioId, ct);
 
         return resultado.IsSuccess ? null : resultado.Error;

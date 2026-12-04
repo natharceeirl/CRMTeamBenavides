@@ -27,6 +27,9 @@ public sealed class SerieComprobanteService : ISerieComprobanteService
     /// <summary>Largo de una serie SUNAT (F001, B001, FC01, BC01) y de la columna del contador.</summary>
     public const int LargoSerie = 4;
 
+    public const string SerieNotaCreditoFactura = "FC03";
+    public const string SerieNotaCreditoBoleta = "BC03";
+
     private readonly ApplicationDbContext _context;
 
     public SerieComprobanteService(ApplicationDbContext context)

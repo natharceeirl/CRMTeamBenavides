@@ -7,6 +7,26 @@ import { comprobanteFacturacion, detalleFacturacion } from '../test/facturacion'
 import { ModalNotaElectronica } from './ModalNotaElectronica'
 
 describe('emisión de notas electrónicas', () => {
+  it.each([
+    ['Factura', 'F003', 'FC03', 'FD03'],
+    ['Boleta', 'B003', 'BC03', 'BD03'],
+  ])('sugiere las series de crédito y débito para %s %s', async (tipo, serie, serieCredito, serieDebito) => {
+    const usuario = userEvent.setup()
+    const cerrar = vi.fn()
+    const { llamadas } = apiFalsa({ 'POST /comprobantes/comprobante-1/notas': { notaId: 'nota-1' } })
+    montar(<ModalNotaElectronica comprobante={comprobanteFacturacion({ tipo, serie })}
+      detalles={[detalleFacturacion()]} abierto onCerrar={cerrar} />)
+    const campoSerie = screen.getByRole('textbox', { name: 'Serie' })
+    expect(campoSerie).toHaveProperty('value', serieCredito)
+    await usuario.click(screen.getByText('Nota de débito'))
+    expect(campoSerie).toHaveProperty('value', serieDebito)
+    await usuario.type(screen.getByLabelText('Monto de débito'), '20')
+    await usuario.click(screen.getByRole('button', { name: 'Emitir nota' }))
+    await vi.waitFor(() => expect(cerrar).toHaveBeenCalledOnce())
+    expect(llamadas).toHaveLength(1)
+    expect(JSON.parse(llamadas[0].cuerpo as string)).toMatchObject({ tipoNota: 'NotaDebito', serie: serieDebito })
+  })
+
   it('valida la devolución por ítem, conserva el formulario ante error y envía solo las cantidades elegidas', async () => {
     const usuario = userEvent.setup()
     const cerrar = vi.fn()
@@ -39,7 +59,7 @@ describe('emisión de notas electrónicas', () => {
     expect(pedidos).toHaveLength(2)
     expect(pedidos[0].cuerpo).toBe(pedidos[1].cuerpo)
     expect(JSON.parse(pedidos[1].cuerpo as string)).toEqual({
-      tipoNota: 'NotaCredito', codigoMotivo: '07', descripcion: 'Devolución parcial',
+      tipoNota: 'NotaCredito', serie: 'FC01', codigoMotivo: '07', descripcion: 'Devolución parcial',
       items: [{ detalleVentaId: 'detalle-1', cantidad: 1 }],
     })
   })
@@ -68,7 +88,7 @@ describe('emisión de notas electrónicas', () => {
     await vi.waitFor(() => expect(cerrar).toHaveBeenCalledOnce())
     expect(llamadas).toHaveLength(1)
     expect(JSON.parse(llamadas[0].cuerpo as string)).toEqual({
-      tipoNota: 'NotaCredito', codigoMotivo: '07', descripcion: null, items: [{ detalleVentaId: 'detalle-1', cantidad: 2 }],
+      tipoNota: 'NotaCredito', serie: 'FC01', codigoMotivo: '07', descripcion: null, items: [{ detalleVentaId: 'detalle-1', cantidad: 2 }],
     })
   })
 
@@ -86,24 +106,28 @@ describe('emisión de notas electrónicas', () => {
     await usuario.click(screen.getByRole('button', { name: 'Emitir nota' }))
     await vi.waitFor(() => expect(cerrar).toHaveBeenCalledOnce())
     expect(llamadas).toHaveLength(1)
-    expect(JSON.parse(llamadas[0].cuerpo as string)).toEqual({ tipoNota: 'NotaCredito', codigoMotivo, descripcion: null })
+    expect(JSON.parse(llamadas[0].cuerpo as string)).toEqual({ tipoNota: 'NotaCredito', serie: 'FC01', codigoMotivo, descripcion: null })
   })
 
-  it('requiere un débito positivo y permite cambiar su afectación a IGV', async () => {
+  it('requiere un débito positivo y permite editar la serie y su afectación a IGV', async () => {
     const usuario = userEvent.setup()
     const cerrar = vi.fn()
     const { llamadas } = apiFalsa({ 'POST /comprobantes/comprobante-1/notas': { notaId: 'nota-1' } })
-    montar(<ModalNotaElectronica comprobante={comprobanteFacturacion()} detalles={[detalleFacturacion()]} abierto onCerrar={cerrar} />)
+    montar(<ModalNotaElectronica comprobante={comprobanteFacturacion({ serie: 'F003' })}
+      detalles={[detalleFacturacion()]} abierto onCerrar={cerrar} />)
     await usuario.click(screen.getByText('Nota de débito'))
     await usuario.click(screen.getByRole('button', { name: 'Emitir nota' }))
     expect(await screen.findByText('Ingresa un monto mayor a cero.')).toBeTruthy()
     expect(llamadas).toHaveLength(0)
     await usuario.type(screen.getByLabelText('Monto de débito'), '20')
+    const campoSerie = screen.getByRole('textbox', { name: 'Serie' })
+    await usuario.clear(campoSerie)
+    await usuario.type(campoSerie, 'fd09')
     expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true')
     await usuario.click(screen.getByRole('switch'))
     await usuario.click(screen.getByRole('button', { name: 'Emitir nota' }))
     await vi.waitFor(() => expect(cerrar).toHaveBeenCalledOnce())
-    expect(JSON.parse(llamadas[0].cuerpo as string)).toEqual({ tipoNota: 'NotaDebito', codigoMotivo: '01', montoDebito: 20, debitoGravado: false })
+    expect(JSON.parse(llamadas[0].cuerpo as string)).toEqual({ tipoNota: 'NotaDebito', serie: 'FD09', codigoMotivo: '01', montoDebito: 20, debitoGravado: false })
   })
 
   it.each([0, -1])('rechaza un débito sin importe positivo: %s', async (monto) => {
@@ -138,6 +162,6 @@ describe('emisión de notas electrónicas', () => {
     await usuario.click(screen.getByRole('button', { name: 'Emitir nota' }))
     await vi.waitFor(() => expect(cerrar).toHaveBeenCalledOnce())
     expect(llamadas).toHaveLength(1)
-    expect(JSON.parse(llamadas[0].cuerpo as string)).toEqual({ tipoNota: 'NotaDebito', codigoMotivo, montoDebito: 20, debitoGravado: true })
+    expect(JSON.parse(llamadas[0].cuerpo as string)).toEqual({ tipoNota: 'NotaDebito', serie: 'FD01', codigoMotivo, montoDebito: 20, debitoGravado: true })
   })
 })

@@ -17,6 +17,13 @@ export function ModalNotaElectronica({ comprobante, detalles, abierto, onCerrar 
   const tipoNota = Form.useWatch('tipoNota', formulario) ?? 'NotaCredito'
   const codigoMotivo = Form.useWatch('codigoMotivo', formulario) ?? '01'
   const credito = tipoNota === 'NotaCredito'
+  const inicialSerie = comprobante.tipo.trim().toLowerCase() === 'boleta' ? 'B' : 'F'
+  const serieAfectada = comprobante.serie?.trim().toUpperCase() ?? ''
+  const sufijoSerie = serieAfectada.startsWith(inicialSerie) && /^\d{3}$/.test(serieAfectada.slice(1))
+    ? serieAfectada.slice(-2)
+    : '01'
+  const serieSugerida = (tipo: CamposNota['tipoNota']) =>
+    `${inicialSerie}${tipo === 'NotaCredito' ? 'C' : 'D'}${sufijoSerie}`
   const cerrar = () => {
     formulario.resetFields()
     emitir.reset()
@@ -50,16 +57,27 @@ export function ModalNotaElectronica({ comprobante, detalles, abierto, onCerrar 
       <AvisoError error={emitir.error} />
       <Form<CamposNota> form={formulario} layout="vertical" requiredMark={false} onFinish={enviar} disabled={emitir.isPending}
         initialValues={{
-          tipoNota: 'NotaCredito', codigoMotivo: '01', descripcion: '', montoDebito: null, debitoGravado: true,
+          tipoNota: 'NotaCredito', serie: serieSugerida('NotaCredito'), codigoMotivo: '01',
+          descripcion: '', montoDebito: null, debitoGravado: true,
           items: detalles.map((detalle) => ({ detalleVentaId: detalle.id, cantidad: 0 })),
         }}>
         <Form.Item label="Tipo de nota" name="tipoNota">
-          <Segmented options={[{ value: 'NotaCredito', label: 'Nota de crédito' }, { value: 'NotaDebito', label: 'Nota de débito' }]}
-            onChange={() => formulario.setFields([
+          <Segmented<CamposNota['tipoNota']>
+            options={[{ value: 'NotaCredito', label: 'Nota de crédito' }, { value: 'NotaDebito', label: 'Nota de débito' }]}
+            onChange={(tipo) => formulario.setFields([
+              { name: 'serie', value: serieSugerida(tipo), errors: [] },
               { name: 'codigoMotivo', value: '01', errors: [] },
               { name: 'items', errors: [] },
               { name: 'montoDebito', errors: [] },
             ])} />
+        </Form.Item>
+        <Form.Item label="Serie" name="serie" rules={[{
+          required: true,
+          transform: (valor: string | undefined) => valor?.trim().toUpperCase(),
+          pattern: new RegExp(`^${inicialSerie}[A-Z0-9]{3}$`),
+          message: `Ingresa una serie de 4 caracteres alfanuméricos que empiece con ${inicialSerie}.`,
+        }]}>
+          <Input />
         </Form.Item>
         <Form.Item label="Motivo" name="codigoMotivo" rules={[{
           validator: async (_, valor: string) => {
