@@ -26,7 +26,8 @@ public record AperturaOrdenServicioRequest(
     // Varios tipos de atención; sin la lista, la orden lleva solo TipoAtencion.
     List<TipoAtencion>? TiposAtencion = null,
     bool ReportarAYamaha = false,
-    string? NumeroOrden = null);
+    string? NumeroOrden = null,
+    DateTime? FechaIngreso = null);
 
 /// <summary>Cliente que se registra al abrir su primera orden.</summary>
 public record ClienteNuevoRequest(
@@ -76,7 +77,8 @@ public record ActualizarOrdenServicioRequest(
     decimal? LecturaMedidorIngreso = null,
     Guid? TecnicoAsignadoId = null,
     bool? ReportarAYamaha = null,
-    string? NumeroOrden = null);
+    string? NumeroOrden = null,
+    DateTime? FechaIngreso = null);
 
 /// <summary>
 /// <c>PrecioIncluyeIgv</c> solo vale para mano de obra y terceros: si el precio escrito

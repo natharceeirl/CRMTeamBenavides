@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using CRMTeamBenavides.Api.Services;
 
 namespace CRMTeamBenavides.Api.Features.OrdenesServicio;
 
@@ -123,11 +124,11 @@ public static class FormatoAtencionHtmlBuilder
         sb.AppendLine("    <div class=\"grid-2\">");
         sb.AppendLine("      <div class=\"card\">");
         sb.AppendLine("        <div class=\"card-title\">Fechas y Atención</div>");
-        sb.AppendLine($"        <div class=\"data-row\"><span class=\"data-label\">Fecha de Ingreso:</span><span class=\"data-val\">{data.Orden.FechaIngreso:dd/MM/yyyy HH:mm}</span></div>");
+        sb.AppendLine($"        <div class=\"data-row\"><span class=\"data-label\">Fecha de Ingreso:</span><span class=\"data-val\">{HoraPeru.Texto(data.Orden.FechaIngreso)}</span></div>");
         if (data.Orden.FechaEstimadaEntrega.HasValue)
-            sb.AppendLine($"        <div class=\"data-row\"><span class=\"data-label\">Estimada Entrega:</span><span class=\"data-val\">{data.Orden.FechaEstimadaEntrega.Value:dd/MM/yyyy}</span></div>");
+            sb.AppendLine($"        <div class=\"data-row\"><span class=\"data-label\">Estimada Entrega:</span><span class=\"data-val\">{HoraPeru.DesdeUtc(data.Orden.FechaEstimadaEntrega.Value):dd/MM/yyyy HH:mm}</span></div>");
         if (data.Orden.FechaSalida.HasValue)
-            sb.AppendLine($"        <div class=\"data-row\"><span class=\"data-label\">Fecha de Salida:</span><span class=\"data-val\">{data.Orden.FechaSalida.Value:dd/MM/yyyy HH:mm}</span></div>");
+            sb.AppendLine($"        <div class=\"data-row\"><span class=\"data-label\">Fecha de Salida:</span><span class=\"data-val\">{HoraPeru.Texto(data.Orden.FechaSalida.Value)}</span></div>");
         sb.AppendLine($"        <div class=\"data-row\"><span class=\"data-label\">Tipo Atención:</span><span class=\"data-val\">{WebUtility.HtmlEncode(NombresTiposAtencion(data.Orden))} ({WebUtility.HtmlEncode(data.Orden.ModalidadAtencion)})</span></div>");
         sb.AppendLine("      </div>");
 

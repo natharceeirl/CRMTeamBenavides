@@ -402,14 +402,14 @@ public class ReporteService : IReporteService
 
         if (fechaDesde.HasValue)
         {
-            var desde = DateTime.SpecifyKind(fechaDesde.Value.Date, DateTimeKind.Utc);
-            query = query.Where(o => o.FechaApertura >= desde);
+            var desde = HoraPeru.InicioDelDiaUtc(fechaDesde.Value);
+            query = query.Where(o => (o.FechaIngreso.Year > 1900 ? o.FechaIngreso : o.FechaApertura) >= desde);
         }
 
         if (fechaHasta.HasValue)
         {
-            var hastaExclusivo = DateTime.SpecifyKind(fechaHasta.Value.Date.AddDays(1), DateTimeKind.Utc);
-            query = query.Where(o => o.FechaApertura < hastaExclusivo);
+            var hastaExclusivo = HoraPeru.InicioDelDiaUtc(fechaHasta.Value.Date.AddDays(1));
+            query = query.Where(o => (o.FechaIngreso.Year > 1900 ? o.FechaIngreso : o.FechaApertura) < hastaExclusivo);
         }
 
         if (estado.HasValue)
@@ -418,7 +418,9 @@ public class ReporteService : IReporteService
         if (tecnicoId.HasValue)
             query = query.Where(o => o.TecnicoAsignadoId == tecnicoId.Value);
 
-        var ordenes = await query.OrderByDescending(o => o.FechaApertura).ToListAsync();
+        var ordenes = await query
+            .OrderByDescending(o => o.FechaIngreso.Year > 1900 ? o.FechaIngreso : o.FechaApertura)
+            .ToListAsync();
 
         var dtos = ordenes.Select(o =>
         {
@@ -434,11 +436,14 @@ public class ReporteService : IReporteService
                 margen = ingresoSinIgv > 0 ? Math.Round((utilidad.Value / ingresoSinIgv) * 100m, 2) : 0m;
             }
 
+            var ingresoUtc = o.FechaIngreso.Year > 1900 ? o.FechaIngreso : o.FechaApertura;
+            var salidaUtc = o.FechaSalida ?? o.FechaCierre;
+
             return new OrdenServicioExcelDto(
                 Id: o.Id,
                 NumeroOrden: o.NumeroOrden,
-                FechaIngreso: o.FechaApertura,
-                FechaSalida: o.FechaCierre,
+                FechaIngreso: HoraPeru.DesdeUtc(ingresoUtc),
+                FechaSalida: salidaUtc.HasValue ? HoraPeru.DesdeUtc(salidaUtc.Value) : null,
                 ClienteNombre: o.Cliente?.NombreCompleto ?? o.Vehiculo?.Cliente?.NombreCompleto ?? "N/A",
                 Placa: o.Vehiculo?.Placa,
                 Modelo: o.Vehiculo?.Modelo,

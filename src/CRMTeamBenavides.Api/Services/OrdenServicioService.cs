@@ -129,12 +129,24 @@ public class OrdenServicioService : IOrdenServicioService
 
         if (fechaDesde.HasValue)
         {
-            query = query.Where(o => o.FechaIngreso >= fechaDesde.Value || o.FechaApertura >= fechaDesde.Value);
+            var desdeUtc = fechaDesde.Value.TimeOfDay == TimeSpan.Zero && fechaDesde.Value.Kind == DateTimeKind.Unspecified
+                ? HoraPeru.InicioDelDiaUtc(fechaDesde.Value)
+                : NormalizarUtc(fechaDesde.Value);
+            query = query.Where(o => (o.FechaIngreso.Year > 1900 ? o.FechaIngreso : o.FechaApertura) >= desdeUtc);
         }
 
         if (fechaHasta.HasValue)
         {
-            query = query.Where(o => o.FechaIngreso <= fechaHasta.Value || o.FechaApertura <= fechaHasta.Value);
+            if (fechaHasta.Value.TimeOfDay == TimeSpan.Zero && fechaHasta.Value.Kind == DateTimeKind.Unspecified)
+            {
+                var hastaExclusivoUtc = HoraPeru.InicioDelDiaUtc(fechaHasta.Value.Date.AddDays(1));
+                query = query.Where(o => (o.FechaIngreso.Year > 1900 ? o.FechaIngreso : o.FechaApertura) < hastaExclusivoUtc);
+            }
+            else
+            {
+                var hastaUtc = NormalizarUtc(fechaHasta.Value);
+                query = query.Where(o => (o.FechaIngreso.Year > 1900 ? o.FechaIngreso : o.FechaApertura) <= hastaUtc);
+            }
         }
 
         // Búsqueda amplia por: número OS, placa, VIN/serie, marca, modelo, color, cliente, documento, técnico, falla, diagnóstico
@@ -285,8 +297,21 @@ public class OrdenServicioService : IOrdenServicioService
         }
 
         var ahora = DateTime.UtcNow;
+        var fechaIngreso = request.FechaIngreso.HasValue
+            ? NormalizarUtc(request.FechaIngreso.Value)
+            : ahora;
 
-        var motivoEntrega = MotivoEntregaInvalida(request.FechaEstimadaEntrega, ahora);
+        var motivoIngreso = MotivoFechaIngresoInvalida(fechaIngreso, ahora);
+        if (motivoIngreso is not null)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(motivoIngreso);
+        }
+
+        var fechaEstimadaEntrega = request.FechaEstimadaEntrega.HasValue
+            ? NormalizarUtc(request.FechaEstimadaEntrega.Value)
+            : (DateTime?)null;
+
+        var motivoEntrega = MotivoEntregaInvalida(fechaEstimadaEntrega, fechaIngreso);
         if (motivoEntrega is not null)
         {
             return ServiceResult<OrdenServicioResponse>.Invalid(motivoEntrega);
@@ -411,7 +436,7 @@ public class OrdenServicioService : IOrdenServicioService
                 NumeroOrden            = numeroOrden,
                 Observaciones          = request.Observaciones?.Trim(),
                 MotivoFalla            = request.MotivoFalla?.Trim() ?? request.Observaciones?.Trim(),
-                FechaEstimadaEntrega   = request.FechaEstimadaEntrega,
+                FechaEstimadaEntrega   = fechaEstimadaEntrega,
                 TipoAtencion           = tiposAtencion[0],
                 TiposAtencion          = tiposAtencion,
                 ModalidadAtencion      = request.ModalidadAtencion,
@@ -422,7 +447,7 @@ public class OrdenServicioService : IOrdenServicioService
                 Estado                 = EstadoOrdenServicio.Abierta,
                 ReportarAYamaha        = request.ReportarAYamaha,
                 FechaApertura          = ahora,
-                FechaIngreso           = ahora,
+                FechaIngreso           = fechaIngreso,
                 FechaCreacion          = DateTime.UtcNow,
                 Activo                 = true
             };
@@ -486,6 +511,7 @@ public class OrdenServicioService : IOrdenServicioService
             new
             {
                 orden.NumeroOrden,
+                orden.FechaIngreso,
                 orden.VehiculoId,
                 orden.ClienteId,
                 Total = orden.Total
@@ -679,7 +705,7 @@ public class OrdenServicioService : IOrdenServicioService
 
         if (request.FechaEstimadaEntrega.HasValue)
         {
-            orden.FechaEstimadaEntrega = request.FechaEstimadaEntrega.Value;
+            orden.FechaEstimadaEntrega = NormalizarUtc(request.FechaEstimadaEntrega.Value);
         }
 
         if (request.TipoFalla.HasValue)
@@ -739,10 +765,38 @@ public class OrdenServicioService : IOrdenServicioService
                 $"Ya existe otra orden de servicio con el número '{numeroOrdenNuevo}'.");
         }
 
-        var motivoEntrega = MotivoEntregaInvalida(request.FechaEstimadaEntrega, IngresoDeOrden(orden));
-        if (motivoEntrega is not null)
+        var ahora = DateTime.UtcNow;
+        var fechaIngresoAnterior = IngresoDeOrden(orden);
+        var fechaIngresoNueva = request.FechaIngreso.HasValue
+            ? NormalizarUtc(request.FechaIngreso.Value)
+            : (DateTime?)null;
+
+        if (fechaIngresoNueva.HasValue)
         {
-            return ServiceResult<OrdenServicioResponse>.Invalid(motivoEntrega);
+            var motivoIngreso = MotivoFechaIngresoInvalida(
+                fechaIngresoNueva.Value,
+                ahora,
+                orden.FechaSalida,
+                orden.FechaCierre);
+            if (motivoIngreso is not null)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(motivoIngreso);
+            }
+        }
+
+        var fechaIngresoEfectiva = fechaIngresoNueva ?? fechaIngresoAnterior;
+        var fechaEstimadaNueva = request.FechaEstimadaEntrega.HasValue
+            ? NormalizarUtc(request.FechaEstimadaEntrega.Value)
+            : (DateTime?)null;
+        var fechaEstimadaEfectiva = fechaEstimadaNueva ?? orden.FechaEstimadaEntrega;
+
+        if (fechaEstimadaNueva.HasValue || fechaIngresoNueva.HasValue)
+        {
+            var motivoEntrega = MotivoEntregaInvalida(fechaEstimadaEfectiva, fechaIngresoEfectiva);
+            if (motivoEntrega is not null)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(motivoEntrega);
+            }
         }
 
         // La lectura de esta orden no puede ser menor que la de las órdenes que la
@@ -753,7 +807,7 @@ public class OrdenServicioService : IOrdenServicioService
         if (lecturaNueva.HasValue)
         {
             var ultimaAnterior = await UltimaLecturaDeOrdenesAsync(
-                orden.VehiculoId, orden.Vehiculo.TipoMedidor, excluirOrdenId: orden.Id, antesDe: orden.FechaApertura);
+                orden.VehiculoId, orden.Vehiculo.TipoMedidor, excluirOrdenId: orden.Id, antesDe: fechaIngresoEfectiva);
             var motivoLectura = MotivoLecturaMenor(
                 lecturaNueva.Value, ultimaAnterior, orden.Vehiculo.TipoMedidor, "la de la orden anterior de la unidad");
             if (motivoLectura is not null)
@@ -779,12 +833,15 @@ public class OrdenServicioService : IOrdenServicioService
             orden.TecnicoAsignado   = tecnico;
         }
 
+        var cambiaFechaIngreso = fechaIngresoNueva.HasValue && fechaIngresoNueva.Value != orden.FechaIngreso;
+
         if (cambiaNumeroOrden) orden.NumeroOrden = numeroOrdenNuevo;
+        if (cambiaFechaIngreso) orden.FechaIngreso = fechaIngresoNueva!.Value;
         if (request.MotivoFalla is not null) orden.MotivoFalla = request.MotivoFalla.Trim();
         if (request.Diagnostico is not null) orden.Diagnostico = request.Diagnostico.Trim();
         if (request.Solucion is not null) orden.Solucion = request.Solucion.Trim();
         if (request.Observaciones is not null) orden.Observaciones = request.Observaciones.Trim();
-        if (request.FechaEstimadaEntrega.HasValue) orden.FechaEstimadaEntrega = request.FechaEstimadaEntrega.Value;
+        if (fechaEstimadaNueva.HasValue) orden.FechaEstimadaEntrega = fechaEstimadaNueva.Value;
         if (request.TiposAtencion is { Count: > 0 } || request.TipoAtencion.HasValue)
         {
             var tipos = TiposAtencionOrden.Pedidos(request.TiposAtencion, request.TipoAtencion ?? orden.TipoAtencion);
@@ -819,7 +876,7 @@ public class OrdenServicioService : IOrdenServicioService
                 $"Ya existe otra orden de servicio con el número '{numeroOrdenNuevo}'.");
         }
 
-        if (cambiaNumeroOrden)
+        if (cambiaNumeroOrden || cambiaFechaIngreso)
         {
             await _auditoriaService.RegistrarEventoAsync(
                 usuarioId,
@@ -829,8 +886,10 @@ public class OrdenServicioService : IOrdenServicioService
                 new
                 {
                     OrdenServicioId = orden.Id,
-                    NumeroOrdenAnterior = numeroAnterior,
-                    NumeroOrdenNuevo = orden.NumeroOrden
+                    NumeroOrdenAnterior = cambiaNumeroOrden ? numeroAnterior : null,
+                    NumeroOrdenNuevo = cambiaNumeroOrden ? orden.NumeroOrden : null,
+                    FechaIngresoAnterior = cambiaFechaIngreso ? (DateTime?)fechaIngresoAnterior : null,
+                    FechaIngresoNueva = cambiaFechaIngreso ? (DateTime?)orden.FechaIngreso : null
                 });
         }
 
@@ -2469,7 +2528,11 @@ public class OrdenServicioService : IOrdenServicioService
             .Where(o => o.VehiculoId == vehiculoId && o.Activo);
 
         if (excluirOrdenId.HasValue) consulta = consulta.Where(o => o.Id != excluirOrdenId.Value);
-        if (antesDe.HasValue) consulta = consulta.Where(o => o.FechaApertura < antesDe.Value);
+        if (antesDe.HasValue)
+        {
+            var limiteUtc = NormalizarUtc(antesDe.Value);
+            consulta = consulta.Where(o => (o.FechaIngreso.Year > 1900 ? o.FechaIngreso : o.FechaApertura) < limiteUtc);
+        }
 
         var lecturas = await consulta
             .Select(o => new { o.KilometrajeIngreso, o.HorasUsoIngreso, o.LecturaMedidorIngreso })
@@ -2500,6 +2563,55 @@ public class OrdenServicioService : IOrdenServicioService
         vehiculo.FechaModificacion = DateTime.UtcNow;
     }
 
+    private static DateTime NormalizarUtc(DateTime fecha) => fecha.Kind switch
+    {
+        DateTimeKind.Unspecified => DateTime.SpecifyKind(fecha, DateTimeKind.Utc),
+        DateTimeKind.Local => fecha.ToUniversalTime(),
+        _ => fecha
+    };
+
+    private static DateTime TruncarAlMinutoUtc(DateTime fechaUtc)
+    {
+        var utc = NormalizarUtc(fechaUtc);
+        return new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerMinute), DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// Valida la fecha y hora de ingreso real de la unidad al taller.
+    /// Admite fechas pasadas (órdenes históricas), con 5 minutos de tolerancia por desfase de reloj,
+    /// y exige coherencia con salida y cierre cuando ya existen.
+    /// </summary>
+    private static string? MotivoFechaIngresoInvalida(
+        DateTime fechaIngresoUtc,
+        DateTime ahoraUtc,
+        DateTime? fechaSalida = null,
+        DateTime? fechaCierre = null)
+    {
+        if (fechaIngresoUtc.Year <= 1900)
+        {
+            return "La fecha y hora de ingreso no es válida.";
+        }
+
+        if (fechaIngresoUtc > ahoraUtc.AddMinutes(5))
+        {
+            return "La fecha y hora de ingreso no puede ser futura.";
+        }
+
+        var ingresoAlMinuto = TruncarAlMinutoUtc(fechaIngresoUtc);
+
+        if (fechaSalida.HasValue && ingresoAlMinuto > NormalizarUtc(fechaSalida.Value))
+        {
+            return "La fecha y hora de ingreso no puede ser posterior a la fecha de salida.";
+        }
+
+        if (fechaCierre.HasValue && ingresoAlMinuto > NormalizarUtc(fechaCierre.Value))
+        {
+            return "La fecha y hora de ingreso no puede ser posterior a la fecha de cierre.";
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Ingreso de la unidad al taller. Las órdenes anteriores al formato de
     /// atención pueden no tenerlo: para esas vale la apertura.
@@ -2514,8 +2626,9 @@ public class OrdenServicioService : IOrdenServicioService
     private static string? MotivoEntregaInvalida(DateTime? entrega, DateTime ingreso)
     {
         if (!entrega.HasValue) return null;
-        var ingresoAlMinuto = new DateTime(ingreso.Ticks - (ingreso.Ticks % TimeSpan.TicksPerMinute), ingreso.Kind);
-        return entrega.Value.ToUniversalTime() < ingresoAlMinuto.ToUniversalTime()
+        var entregaUtc = NormalizarUtc(entrega.Value);
+        var ingresoAlMinuto = TruncarAlMinutoUtc(ingreso);
+        return entregaUtc < ingresoAlMinuto
             ? "La fecha estimada de entrega no puede ser anterior al ingreso de la unidad."
             : null;
     }
