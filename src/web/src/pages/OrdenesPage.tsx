@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from 'react'
+import { useEffect, useMemo, useState, type ComponentProps } from 'react'
 import dayjs from 'dayjs'
 import { Button, DatePicker, Input, Select, Table, type TableProps } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
@@ -6,10 +6,17 @@ import { Link, useNavigate } from 'react-router'
 import { BarraSuperior } from '../components/BarraSuperior'
 import { AvisoError } from '../components/AvisoError'
 import { EstadoOrdenApiTag } from '../components/EstadoOrdenApiTag'
-import { fechaIngresoOrden, nombresEstado, useOrdenes } from '../api/ordenes'
+import {
+  fechaIngresoOrden,
+  nombresEstado,
+  ordenarOrdenes,
+  useOrdenes,
+  type DireccionOrden,
+  type OrdenOrdenesCampo,
+} from '../api/ordenes'
 import { useTecnicos } from '../api/usuarios'
 import type { OrdenServicioResponse } from '../api/tipos'
-import { fechaHora, referenciaOrden } from '../utils/formato'
+import { fechaHoraConAnio, referenciaOrden } from '../utils/formato'
 import { useSesion } from '../auth/sesion'
 import { PERMISOS } from '../auth/acceso'
 import { descargarArchivo } from '../utils/descarga'
@@ -21,48 +28,8 @@ const opcionesEstado = Object.entries(nombresEstado).map(([valor, etiqueta]) => 
 
 type RangoFechas = Parameters<NonNullable<ComponentProps<typeof DatePicker.RangePicker>['onChange']>>[0]
 
-const columnas: TableProps<OrdenServicioResponse>['columns'] = [
-  {
-    title: 'Orden',
-    key: 'orden',
-    className: 'num',
-    render: (_, orden) => (
-      <Link to={`/ordenes/${orden.id}`} style={{ fontWeight: 600 }}>
-        {referenciaOrden(orden)}
-      </Link>
-    ),
-  },
-  { title: 'Cliente', dataIndex: 'clienteNombre' },
-  {
-    title: 'Unidad',
-    key: 'unidad',
-    render: (_, orden) =>
-      `${orden.vehiculoMarca} ${orden.vehiculoModelo} · ${orden.vehiculoPlaca ?? 'sin placa'}`,
-  },
-  {
-    title: 'Técnico',
-    dataIndex: 'tecnicoNombre',
-    className: 'sin-salto',
-    render: (nombre: string | null) => nombre ?? 'Sin asignar',
-  },
-  {
-    title: 'Estado',
-    key: 'estado',
-    render: (_, orden) => <EstadoOrdenApiTag estadoId={orden.estadoId} />,
-  },
-  {
-    title: 'Ingreso',
-    key: 'ingreso',
-    className: 'num',
-    render: (_, orden) => fechaHora(fechaIngresoOrden(orden)),
-  },
-  {
-    title: 'Entrega estimada',
-    dataIndex: 'fechaEstimadaEntrega',
-    className: 'num',
-    render: (fecha: string | null | undefined) => fechaHora(fecha),
-  },
-]
+const esCampoOrdenable = (clave: unknown): clave is OrdenOrdenesCampo =>
+  clave === 'numeroOrden' || clave === 'fechaIngreso' || clave === 'fechaEstimadaEntrega'
 
 export function OrdenesPage() {
   const navigate = useNavigate()
@@ -76,6 +43,8 @@ export function OrdenesPage() {
   const [estado, setEstado] = useState<number>()
   const [tecnicoId, setTecnicoId] = useState<string>()
   const [rango, setRango] = useState<RangoFechas>(null)
+  const [ordenarPor, setOrdenarPor] = useState<OrdenOrdenesCampo>('numeroOrden')
+  const [direccion, setDireccion] = useState<DireccionOrden>('desc')
   const [exportando, setExportando] = useState(false)
   const [errorExportar, setErrorExportar] = useState<unknown>(null)
 
@@ -92,7 +61,88 @@ export function OrdenesPage() {
     busqueda,
     fechaDesde: rango?.[0]?.format('YYYY-MM-DD'),
     fechaHasta: rango?.[1]?.format('YYYY-MM-DD'),
+    ordenarPor,
+    direccion,
   })
+
+  const datosOrdenados = useMemo(
+    () => ordenarOrdenes(ordenes.data ?? [], ordenarPor, direccion),
+    [ordenes.data, ordenarPor, direccion],
+  )
+
+  const ordenColumna = (campo: OrdenOrdenesCampo) =>
+    ordenarPor === campo ? (direccion === 'asc' ? ('ascend' as const) : ('descend' as const)) : null
+
+  const columnas: TableProps<OrdenServicioResponse>['columns'] = [
+    {
+      title: 'Orden',
+      key: 'numeroOrden',
+      className: 'num',
+      sorter: true,
+      sortDirections: ['ascend', 'descend'],
+      sortOrder: ordenColumna('numeroOrden'),
+      render: (_, orden) => (
+        <Link to={`/ordenes/${orden.id}`} style={{ fontWeight: 600 }}>
+          {referenciaOrden(orden)}
+        </Link>
+      ),
+    },
+    { title: 'Cliente', dataIndex: 'clienteNombre' },
+    {
+      title: 'Unidad',
+      key: 'unidad',
+      render: (_, orden) =>
+        `${orden.vehiculoMarca} ${orden.vehiculoModelo} · ${orden.vehiculoPlaca ?? 'sin placa'}`,
+    },
+    {
+      title: 'Técnico',
+      dataIndex: 'tecnicoNombre',
+      className: 'sin-salto',
+      render: (nombre: string | null) => nombre ?? 'Sin asignar',
+    },
+    {
+      title: 'Estado',
+      key: 'estado',
+      render: (_, orden) => <EstadoOrdenApiTag estadoId={orden.estadoId} />,
+    },
+    {
+      title: 'Ingreso',
+      key: 'fechaIngreso',
+      className: 'num',
+      sorter: true,
+      sortDirections: ['ascend', 'descend'],
+      sortOrder: ordenColumna('fechaIngreso'),
+      render: (_, orden) => fechaHoraConAnio(fechaIngresoOrden(orden)),
+    },
+    {
+      title: 'Entrega estimada',
+      key: 'fechaEstimadaEntrega',
+      dataIndex: 'fechaEstimadaEntrega',
+      className: 'num',
+      sorter: true,
+      sortDirections: ['ascend', 'descend'],
+      sortOrder: ordenColumna('fechaEstimadaEntrega'),
+      render: (fecha: string | null | undefined) => fechaHoraConAnio(fecha),
+    },
+  ]
+
+  const cambiarOrden: TableProps<OrdenServicioResponse>['onChange'] = (_, __, sorter) => {
+    const activo = Array.isArray(sorter) ? sorter[0] : sorter
+    if (!activo || !esCampoOrdenable(activo.columnKey)) return
+
+    if (activo.order === 'ascend') {
+      setOrdenarPor(activo.columnKey)
+      setDireccion('asc')
+    } else if (activo.order === 'descend') {
+      setOrdenarPor(activo.columnKey)
+      setDireccion('desc')
+    } else if (activo.columnKey === ordenarPor) {
+      setDireccion((anterior) => (anterior === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setOrdenarPor(activo.columnKey)
+      setDireccion('desc')
+    }
+  }
 
   // El Excel sale con los mismos filtros de la lista; al técnico la API le exporta solo las suyas.
   const exportar = async () => {
@@ -140,7 +190,7 @@ export function OrdenesPage() {
             <Input
               id="buscar-ordenes"
               prefix={<SearchOutlined />}
-              placeholder="Buscar por OT, cliente, placa, serie o modelo"
+              placeholder="Buscar por n.° de OS, cliente, placa, serie o modelo"
               allowClear
               value={texto}
               onChange={(evento) => setTexto(evento.target.value)}
@@ -184,7 +234,8 @@ export function OrdenesPage() {
           <Table
             rowKey="id"
             columns={columnas}
-            dataSource={ordenes.data ?? []}
+            dataSource={datosOrdenados}
+            onChange={cambiarOrden}
             pagination={false}
             loading={ordenes.isFetching}
             locale={{ emptyText: 'No hay órdenes que coincidan' }}
