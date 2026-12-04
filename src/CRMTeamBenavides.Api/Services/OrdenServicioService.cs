@@ -30,12 +30,48 @@ public class OrdenServicioService : IOrdenServicioService
         _auditoriaService = auditoriaService;
     }
 
+    /// <summary>
+    /// Genera un número de respaldo únicamente cuando el usuario no indica un número manual.
+    /// Si el valor de la secuencia coincide con un número ya ingresado manualmente, avanza al siguiente libre.
+    /// </summary>
     private async Task<string> GenerarNumeroOrdenAsync()
     {
-        var seqVal = await _context.Database
-            .SqlQueryRaw<long>("SELECT nextval('\"OrdenServicioNumeroSeq\"') AS \"Value\"")
-            .SingleAsync();
-        return $"OS-{seqVal:D6}";
+        if (!_context.Database.IsRelational())
+        {
+            long siguiente = 1;
+            while (true)
+            {
+                var candidato = $"OS-{siguiente:D6}";
+                if (!await ExisteNumeroOrdenAsync(candidato))
+                {
+                    return candidato;
+                }
+                siguiente++;
+            }
+        }
+
+        while (true)
+        {
+            var seqVal = await _context.Database
+                .SqlQueryRaw<long>("SELECT nextval('\"OrdenServicioNumeroSeq\"') AS \"Value\"")
+                .SingleAsync();
+            var candidato = $"OS-{seqVal:D6}";
+            if (!await ExisteNumeroOrdenAsync(candidato))
+            {
+                return candidato;
+            }
+        }
+    }
+
+    private Task<bool> ExisteNumeroOrdenAsync(string numeroOrden, Guid? excluirOrdenId = null)
+    {
+        var numeroLower = numeroOrden.ToLowerInvariant();
+        return _context.OrdenesServicio
+            .AsNoTracking()
+            .AnyAsync(o =>
+                (!excluirOrdenId.HasValue || o.Id != excluirOrdenId.Value) &&
+                o.NumeroOrden != null &&
+                o.NumeroOrden.ToLower() == numeroLower);
     }
 
     public async Task<List<OrdenServicioResponse>> GetAllAsync(
@@ -47,7 +83,9 @@ public class OrdenServicioService : IOrdenServicioService
         string? busqueda = null,
         DateTime? fechaDesde = null,
         DateTime? fechaHasta = null,
-        Guid? tecnicoId = null)
+        Guid? tecnicoId = null,
+        string? ordenarPor = null,
+        string? direccion = null)
     {
         var query = _context.OrdenesServicio
             .Include(o => o.Vehiculo)
@@ -118,11 +156,33 @@ public class OrdenServicioService : IOrdenServicioService
                 (o.Diagnostico != null && o.Diagnostico.ToLower().Contains(term)));
         }
 
-        var lista = await query
-            .OrderByDescending(o => o.FechaIngreso)
-            .ToListAsync();
+        var lista = await query.ToListAsync();
 
-        return lista.Select(MapToResponse).ToList();
+        var campo = ordenarPor?.Trim().ToLowerInvariant();
+        var descendente = !string.Equals(direccion?.Trim(), "asc", StringComparison.OrdinalIgnoreCase);
+
+        var ordenada = campo switch
+        {
+            "fechaingreso" or "ingreso" => descendente
+                ? lista.OrderByDescending(IngresoDeOrden).ThenByDescending(o => o.FechaCreacion).ToList()
+                : lista.OrderBy(IngresoDeOrden).ThenBy(o => o.FechaCreacion).ToList(),
+            "fechaestimadaentrega" or "entrega" => descendente
+                ? lista.OrderBy(o => o.FechaEstimadaEntrega is null)
+                    .ThenByDescending(o => o.FechaEstimadaEntrega)
+                    .ThenByDescending(IngresoDeOrden)
+                    .ToList()
+                : lista.OrderBy(o => o.FechaEstimadaEntrega is null)
+                    .ThenBy(o => o.FechaEstimadaEntrega)
+                    .ThenByDescending(IngresoDeOrden)
+                    .ToList(),
+            _ => NumeroOrdenHelper.OrdenarPorNumero(
+                lista,
+                o => o.NumeroOrden,
+                IngresoDeOrden,
+                descendente)
+        };
+
+        return ordenada.Select(MapToResponse).ToList();
     }
 
     public async Task<ServiceResult<OrdenServicioDetalleResponse>> GetByIdAsync(
@@ -212,6 +272,18 @@ public class OrdenServicioService : IOrdenServicioService
             return ServiceResult<OrdenServicioResponse>.Invalid(errorTipos);
         }
 
+        var (numeroOrdenManual, errorNumero) = NumeroOrdenHelper.NormalizarYValidar(request.NumeroOrden);
+        if (errorNumero is not null)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(errorNumero);
+        }
+
+        if (numeroOrdenManual is not null && await ExisteNumeroOrdenAsync(numeroOrdenManual))
+        {
+            return ServiceResult<OrdenServicioResponse>.Conflict(
+                $"Ya existe una orden de servicio con el número '{numeroOrdenManual}'.");
+        }
+
         var ahora = DateTime.UtcNow;
 
         var motivoEntrega = MotivoEntregaInvalida(request.FechaEstimadaEntrega, ahora);
@@ -264,8 +336,11 @@ public class OrdenServicioService : IOrdenServicioService
             else
             {
                 // La unidad se bloquea: dos recepciones a la vez no le abren dos órdenes.
-                await _context.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT \"Id\" FROM \"Vehiculos\" WHERE \"Id\" = {request.VehiculoId!.Value} FOR UPDATE");
+                if (_context.Database.IsRelational())
+                {
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT \"Id\" FROM \"Vehiculos\" WHERE \"Id\" = {request.VehiculoId!.Value} FOR UPDATE");
+                }
 
                 var vehiculo = await _context.Vehiculos
                     .Include(v => v.Cliente)
@@ -326,7 +401,7 @@ public class OrdenServicioService : IOrdenServicioService
 
             var lecturaIngreso = LecturaSegunMedidor(
                 vehiculoOrden.TipoMedidor, request.KilometrajeIngreso, request.HorasUsoIngreso, request.LecturaMedidorIngreso);
-            var numeroOrden = await GenerarNumeroOrdenAsync();
+            var numeroOrden = numeroOrdenManual ?? await GenerarNumeroOrdenAsync();
 
             orden = new OrdenServicio
             {
@@ -380,6 +455,7 @@ public class OrdenServicioService : IOrdenServicioService
             {
                 "IX_Clientes_NumeroDocumento" => "Ese documento se acaba de registrar para otro cliente: búscalo de nuevo por su documento.",
                 "IX_Vehiculos_Placa" => "Esa placa se acaba de registrar en otra unidad.",
+                "IX_OrdenesServicio_NumeroOrden" => "Ya existe una orden de servicio con ese número. Verifica e ingresa uno diferente.",
                 _ => "Otro usuario acaba de registrar los mismos datos: revisa y vuelve a intentarlo."
             };
             return ServiceResult<OrdenServicioResponse>.Conflict(mensaje);
@@ -647,6 +723,22 @@ public class OrdenServicioService : IOrdenServicioService
                 $"No se pueden modificar datos en una orden que se encuentra en estado '{orden.Estado}'.");
         }
 
+        var (numeroOrdenNuevo, errorNumero) = NumeroOrdenHelper.NormalizarYValidar(request.NumeroOrden);
+        if (errorNumero is not null)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(errorNumero);
+        }
+
+        var numeroAnterior = orden.NumeroOrden;
+        var cambiaNumeroOrden = numeroOrdenNuevo is not null
+            && !string.Equals(numeroAnterior, numeroOrdenNuevo, StringComparison.Ordinal);
+
+        if (cambiaNumeroOrden && await ExisteNumeroOrdenAsync(numeroOrdenNuevo!, excluirOrdenId: orden.Id))
+        {
+            return ServiceResult<OrdenServicioResponse>.Conflict(
+                $"Ya existe otra orden de servicio con el número '{numeroOrdenNuevo}'.");
+        }
+
         var motivoEntrega = MotivoEntregaInvalida(request.FechaEstimadaEntrega, IngresoDeOrden(orden));
         if (motivoEntrega is not null)
         {
@@ -687,6 +779,7 @@ public class OrdenServicioService : IOrdenServicioService
             orden.TecnicoAsignado   = tecnico;
         }
 
+        if (cambiaNumeroOrden) orden.NumeroOrden = numeroOrdenNuevo;
         if (request.MotivoFalla is not null) orden.MotivoFalla = request.MotivoFalla.Trim();
         if (request.Diagnostico is not null) orden.Diagnostico = request.Diagnostico.Trim();
         if (request.Solucion is not null) orden.Solucion = request.Solucion.Trim();
@@ -710,8 +803,36 @@ public class OrdenServicioService : IOrdenServicioService
         if (request.ReportarAYamaha.HasValue) orden.ReportarAYamaha = request.ReportarAYamaha.Value;
 
         orden.FechaModificacion = DateTime.UtcNow;
+        if (usuarioId.HasValue) orden.ModificadoPorId = usuarioId;
 
-        await _context.SaveChangesAsync();
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: "IX_OrdenesServicio_NumeroOrden"
+        })
+        {
+            return ServiceResult<OrdenServicioResponse>.Conflict(
+                $"Ya existe otra orden de servicio con el número '{numeroOrdenNuevo}'.");
+        }
+
+        if (cambiaNumeroOrden)
+        {
+            await _auditoriaService.RegistrarEventoAsync(
+                usuarioId,
+                "Actualizar",
+                "OrdenServicio",
+                orden.Id.ToString(),
+                new
+                {
+                    OrdenServicioId = orden.Id,
+                    NumeroOrdenAnterior = numeroAnterior,
+                    NumeroOrdenNuevo = orden.NumeroOrden
+                });
+        }
 
         return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden));
     }

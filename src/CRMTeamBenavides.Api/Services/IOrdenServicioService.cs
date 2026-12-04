@@ -14,7 +14,9 @@ public interface IOrdenServicioService
         string? busqueda = null,
         DateTime? fechaDesde = null,
         DateTime? fechaHasta = null,
-        Guid? tecnicoId = null);
+        Guid? tecnicoId = null,
+        string? ordenarPor = null,
+        string? direccion = null);
 
     Task<ServiceResult<OrdenServicioDetalleResponse>> GetByIdAsync(
         Guid id,

@@ -28,6 +28,8 @@ public static class OrdenServicioEndpoints
             DateTime? fechaDesde,
             DateTime? fechaHasta,
             Guid? tecnicoId,
+            string? ordenarPor,
+            string? direccion,
             ClaimsPrincipal user,
             IOrdenServicioService service,
             ApplicationDbContext dbContext) =>
@@ -47,7 +49,9 @@ public static class OrdenServicioEndpoints
                 busqueda,
                 fechaDesde,
                 fechaHasta,
-                tecnicoId);
+                tecnicoId,
+                ordenarPor,
+                direccion);
             return Results.Ok(ordenes);
         })
         .RequireAuthorization(PoliticaVerOrdenes)
@@ -228,6 +232,7 @@ public static class OrdenServicioEndpoints
                 ServiceResultStatus.NotFound => Results.NotFound(),
                 ServiceResultStatus.Forbidden => Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status403Forbidden),
                 ServiceResultStatus.ValidationError => Results.BadRequest(new { error = result.Error }),
+                ServiceResultStatus.Conflict => Results.Conflict(new { error = result.Error }),
                 _ => Results.Problem()
             };
         })
