@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { solicitar } from './http'
+import type { PortalComprobanteResponse, RepresentacionFiscalResponse } from './tipos'
 
 export type PortalResumen = {
   clienteId: string
@@ -10,27 +11,7 @@ export type PortalResumen = {
   saldoPendienteTotal: number
 }
 
-export type PortalComprobante = {
-  id: string
-  ventaId: string
-  ordenServicioId: string | null
-  numeroOrden: string | null
-  tipo: string
-  serie: string | null
-  numero: string | null
-  fecha: string
-  subtotalGravado: number
-  subtotalExonerado: number
-  subtotalInafecto: number
-  porcentajeIgv: number
-  montoIgv: number
-  total: number
-  estado: string
-  metodoPagoPrincipal: string | null
-  observaciones: string | null
-  /** Op. gratuitas: lo que valen las líneas gratuitas. No se suma al total. */
-  subtotalGratuito: number
-}
+export type PortalComprobante = PortalComprobanteResponse
 
 export type HistorialServicioItem = {
   id: string
@@ -84,6 +65,12 @@ export function usePortalComprobantes() {
     queryFn: () => solicitar<PortalComprobante[]>('/portal/comprobantes'),
   })
 }
+
+export const rutaComprobantePortal = (id: string, formato: 'xml' | 'cdr' | 'representacion') =>
+  `/portal/comprobantes/${id}/${formato}`
+
+export const obtenerRepresentacionPortal = (id: string) =>
+  solicitar<RepresentacionFiscalResponse>(rutaComprobantePortal(id, 'representacion'))
 
 export function useHistorialServicioUnidad(vehiculoId: string | null) {
   return useQuery({

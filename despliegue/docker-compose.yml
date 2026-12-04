@@ -71,6 +71,14 @@ services:
       # si no, se pierden al recrear el contenedor y configurar-emisor (run --rm) no los comparte.
       Facturacion__RutaArchivos: /datos/comprobantes
       Facturacion__RutaCertificados: /datos/certificados
+      Smtp__Host: ${Smtp__Host:-}
+      Smtp__Port: ${Smtp__Port:-587}
+      Smtp__ModoSeguridad: ${Smtp__ModoSeguridad:-StartTls}
+      Smtp__User: ${Smtp__User:-}
+      Smtp__Password: ${Smtp__Password:-}
+      Smtp__FromEmail: ${Smtp__FromEmail:-ventas@teambenavides.com}
+      Smtp__FromName: ${Smtp__FromName:-TEAM BENAVIDES S.R.L.}
+      Smtp__PortalUrl: ${Smtp__PortalUrl:-}
       # Yamaha v3: integración de servicios de datos (Ventas, Stock, Servicio Técnico).
       # Permanece en "false" por defecto hasta tener credenciales y autorización para enviar.
       YamahaApi__Enabled: ${YAMAHA_ENABLED:-false}

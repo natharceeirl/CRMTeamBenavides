@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { solicitar } from './http'
-import type { ComunicacionBajaRequest, DetraccionConfigResponse, RepresentacionFiscalResponse } from './tipos'
+import type { ComunicacionBajaRequest, DetraccionConfigResponse, DistribucionComprobanteResponse, EnvioComprobanteCorreoResponse, RepresentacionFiscalResponse } from './tipos'
 
 // Contratos de Services/Facturacion que no genera el cliente de la API.
 export type ComprobantePendienteSunat = {
@@ -163,3 +163,19 @@ export const rutaDescargaCdr = (id: string) => `/comprobantes/${id}/cdr`
 
 export const obtenerRepresentacionFiscal = (ventaId: string) =>
   solicitar<RepresentacionFiscalResponse | undefined>(`/ventas/${ventaId}/comprobante/representacion`)
+
+export function useDistribucionComprobante(ventaId?: string) {
+  return useQuery({
+    queryKey: ['ventas', 'distribucion-comprobante', ventaId],
+    queryFn: () => solicitar<DistribucionComprobanteResponse>(`/ventas/${ventaId}/comprobante/distribucion`),
+    enabled: Boolean(ventaId),
+  })
+}
+
+export function useEnviarComprobantePorCorreo(ventaId: string) {
+  return useMutation({
+    mutationFn: (correoDestino: string) => solicitar<EnvioComprobanteCorreoResponse>(
+      `/ventas/${ventaId}/comprobante/enviar-correo`, { metodo: 'POST', cuerpo: { correoDestino } },
+    ),
+  })
+}

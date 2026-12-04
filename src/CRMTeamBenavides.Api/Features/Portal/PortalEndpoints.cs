@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using CRMTeamBenavides.Api.Configuration.Autorizacion;
+using CRMTeamBenavides.Api.Features.Facturacion;
 using CRMTeamBenavides.Api.Services;
+using CRMTeamBenavides.Api.Services.Facturacion;
 using CRMTeamBenavides.Data;
 
 namespace CRMTeamBenavides.Api.Features.Portal;
@@ -60,5 +62,41 @@ public static class PortalEndpoints
         })
         .RequireAuthorization(PermisosDefinidos.PortalAcceso)
         .WithName("GetPortalComprobantes");
+
+        group.MapGet("/comprobantes/{id:guid}/{formato}", ObtenerArchivoComprobanteAsync)
+            .RequireAuthorization(PermisosDefinidos.PortalAcceso)
+            .WithName("ObtenerArchivoComprobantePortal");
+    }
+
+    private static async Task<IResult> ObtenerArchivoComprobanteAsync(
+        Guid id, string formato, HttpContext http, IPortalService portalService,
+        ApplicationDbContext dbContext, ArchivosDistribucionComprobante archivos, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "private, no-store";
+        var acceso = await UserIsolationHelper.ResolverContextoAsync(http.User, dbContext, ct);
+        if (acceso.DebeDenegarAcceso || acceso.ClienteId is not { } clienteId)
+        {
+            return Results.Forbid();
+        }
+
+        var comprobante = await portalService.ObtenerComprobanteElectronicoAsync(clienteId, id, ct);
+        if (comprobante is null)
+        {
+            return Results.NotFound();
+        }
+
+        switch (formato)
+        {
+            case "xml":
+                return FacturacionEndpoints.ResponderArchivo(http.Response, await archivos.LeerXmlAsync(comprobante, ct));
+            case "cdr":
+                return FacturacionEndpoints.ResponderArchivo(http.Response, await archivos.LeerCdrAsync(comprobante, ct));
+            case "representacion" when comprobante.Tipo is "Factura" or "Boleta":
+                var xml = await archivos.LeerXmlAsync(comprobante, ct);
+                return xml is null ? Results.NotFound() : FacturacionEndpoints.ResponderRepresentacion(
+                    xml.Contenido, comprobante.Estado, comprobante.EstadoSunat);
+            default:
+                return Results.NotFound();
+        }
     }
 }

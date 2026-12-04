@@ -203,6 +203,11 @@ builder.Services.AddAuthorization(options =>
         policy.Requirements.Add(new PermissionRequirement(
             PermisosDefinidos.VentasVer,
             PermisosDefinidos.PortalAcceso)));
+    options.AddPolicy(FacturacionEndpoints.PoliticaDistribuirComprobantes, policy =>
+        policy.Requirements.Add(new PermissionRequirement(
+            PermisosDefinidos.VentasVer,
+            PermisosDefinidos.CajaConsultar,
+            PermisosDefinidos.ConfiguracionEditar)));
 
     // Completar DNI y RUC: quien registra o edita clientes, o registra compras (proveedores).
     options.AddPolicy(ConsultaDocumentoEndpoints.Politica, policy =>

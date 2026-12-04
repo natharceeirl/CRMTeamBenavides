@@ -1,15 +1,29 @@
 // @vitest-environment jsdom
 import dayjs from 'dayjs'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { apiFalsa, montar, usuarioConSesion } from '../test/pantalla'
+import { apiFalsa as simularApi, montar, usuarioConSesion } from '../test/pantalla'
 import { comprobanteFacturacion, configDetraccion, representacionFacturacion, ventaFacturacion } from '../test/facturacion'
 import * as descargas from '../utils/descarga'
 import * as impresion from '../utils/impresion'
 import { ModalDetalleVenta } from './ModalDetalleVenta'
 
 const montarDetalle = () => montar(<ModalDetalleVenta ventaId="venta-1" abierto onCerrar={() => undefined} />)
+const rutaDistribucion = 'GET /ventas/venta-1/comprobante/distribucion'
+const distribucion = {
+  correoCliente: 'cliente@ejemplo.test', tieneXmlFirmado: true,
+  tieneCdrIndividual: true, tieneCdrAdministrativo: false,
+}
+const apiFalsa = (rutas: Parameters<typeof simularApi>[0]) => simularApi({ [rutaDistribucion]: distribucion, ...rutas })
+
+async function abrirDialogoCorreo(usuario: ReturnType<typeof userEvent.setup>) {
+  await usuario.click(await screen.findByRole('button', { name: 'Enviar por correo' }))
+  const titulo = await screen.findByText('Enviar comprobante por correo')
+  const panel = titulo.closest<HTMLElement>('[role="dialog"]')
+  expect(panel).not.toBeNull()
+  return within(panel!)
+}
 
 describe('acciones SUNAT en el detalle de venta', () => {
   it('imprime la representación firmada aunque la venta y la empresa tengan datos editados', async () => {
@@ -83,7 +97,7 @@ describe('acciones SUNAT en el detalle de venta', () => {
     await usuario.click(emitir)
     await screen.findByText('Aceptado', { exact: true })
     expect(screen.queryByRole('button', { name: 'Emitir / Reintentar SUNAT' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'CDR' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'CDR' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Emitir nota' })).toBeNull()
     expect(llamadas.filter((llamada) => llamada.ruta === '/ventas/venta-1')).toHaveLength(2)
   })
@@ -103,7 +117,7 @@ describe('acciones SUNAT en el detalle de venta', () => {
     expect(await screen.findByText(/Operación sujeta a detracción · 12% · S\/ 113.28 · cuenta 00123456789/)).toBeTruthy()
     expect(screen.getByText('01/01/2027')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Comunicación de baja' })).toBeNull()
-    await usuario.click(screen.getByRole('button', { name: 'XML' }))
+    await usuario.click(await screen.findByRole('button', { name: 'XML' }))
     expect(descargar).toHaveBeenLastCalledWith('/comprobantes/comprobante-1/xml', 'F001-000001.xml')
     descargar.mockRejectedValueOnce(new Error('No hay CDR disponible.'))
     await usuario.click(screen.getByRole('button', { name: 'CDR' }))
@@ -119,6 +133,7 @@ describe('acciones SUNAT en el detalle de venta', () => {
       'POST /comprobantes/comprobante-1/baja': () => new Response(null, { status: 204 }),
     })
     montarDetalle()
+    await screen.findByRole('button', { name: 'XML' })
     await usuario.click(await screen.findByRole('button', { name: 'Anular comprobante' }))
     expect(await screen.findByText(/Anular emitirá automáticamente una Nota de Crédito \(01\) a SUNAT, repondrá el stock y revertirá los pagos registrados/)).toBeTruthy()
     await usuario.click(screen.getByRole('button', { name: 'Cancelar' }))
@@ -156,7 +171,53 @@ describe('acciones SUNAT en el detalle de venta', () => {
     expect(Boolean(screen.queryByRole('button', { name: 'Emitir nota' }))).toBe(nota)
     expect(screen.queryByRole('button', { name: 'Comunicación de baja' })).toBeNull()
     expect(Boolean(screen.queryByText('Estado SUNAT:', { exact: false }))).toBe(Boolean(comprobante.estadoSunat))
-    expect(Boolean(screen.queryByRole('button', { name: 'XML' }))).toBe(Boolean(comprobante.estadoSunat))
+    await waitFor(() => expect(Boolean(screen.queryByRole('button', { name: 'XML' }))).toBe(Boolean(comprobante.estadoSunat)))
+  })
+})
+
+describe('distribución de comprobantes', () => {
+  it('muestra el destino editable y los adjuntos antes de enviar con permiso de caja', async () => {
+    const usuario = userEvent.setup()
+    const rutaEnvio = '/ventas/venta-1/comprobante/enviar-correo'
+    const { llamadas } = apiFalsa({
+      ...usuarioConSesion({ permisos: ['caja.consultar'] }),
+      'GET /configuracion/empresa': {},
+      'GET /ventas/venta-1': ventaFacturacion({ comprobante: comprobanteFacturacion() }),
+      [`POST ${rutaEnvio}`]: { correoDestino: 'destino@ejemplo.test', adjuntoCdr: true },
+    })
+    montarDetalle()
+    const dialogo = await abrirDialogoCorreo(usuario)
+    const correo = dialogo.getByRole('textbox', { name: 'Correo de destino' })
+    expect(correo).toHaveProperty('value', distribucion.correoCliente)
+    expect(dialogo.getByText(distribucion.correoCliente).parentElement?.textContent).toBe('Se enviará a cliente@ejemplo.test.')
+    expect(dialogo.getByText('XML firmado')).toBeTruthy()
+    expect(dialogo.getByText(/CDR ZIP individual/)).toBeTruthy()
+    await usuario.clear(correo)
+    await usuario.type(correo, 'destino@ejemplo.test')
+    expect(dialogo.getByText('destino@ejemplo.test').parentElement?.textContent).toBe('Se enviará a destino@ejemplo.test.')
+    expect(llamadas.some((llamada) => llamada.ruta === rutaEnvio)).toBe(false)
+    await usuario.click(dialogo.getByRole('button', { name: 'Confirmar envío' }))
+    expect(await dialogo.findByText('Comprobante enviado a destino@ejemplo.test')).toBeTruthy()
+    const solicitud = llamadas.find((llamada) => llamada.ruta === rutaEnvio)
+    expect(solicitud?.metodo).toBe('POST')
+    expect(JSON.parse(solicitud?.cuerpo as string)).toEqual({ correoDestino: 'destino@ejemplo.test' })
+  })
+
+  it.each([false, true])('reserva el CDR de lote para administración (%s) y lo excluye del correo', async (administrador) => {
+    const usuario = userEvent.setup()
+    apiFalsa({
+      ...usuarioConSesion({ permisos: administrador ? ['configuracion.editar'] : ['ventas.ver'] }),
+      'GET /configuracion/empresa': {},
+      'GET /ventas/venta-1': ventaFacturacion({ comprobante: comprobanteFacturacion({ tipo: 'Boleta' }) }),
+      [rutaDistribucion]: { ...distribucion, tieneCdrIndividual: false, tieneCdrAdministrativo: administrador },
+    })
+    montarDetalle()
+    expect(await screen.findByRole('button', { name: 'XML' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'CDR' })).toBeNull()
+    expect(Boolean(screen.queryByRole('button', { name: 'CDR de lote (administración)' }))).toBe(administrador)
+    const dialogo = await abrirDialogoCorreo(usuario)
+    expect(dialogo.getByText('XML firmado')).toBeTruthy()
+    expect(dialogo.queryByText(/CDR/)).toBeNull()
   })
 })
 

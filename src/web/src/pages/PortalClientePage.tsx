@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Modal, Table, Tabs, type TableProps } from 'antd'
+import { Button, Modal, Space, Table, Tabs, type TableProps } from 'antd'
 import { BarraSuperior } from '../components/BarraSuperior'
 import { AvisoError } from '../components/AvisoError'
 import { Indicadores } from '../components/Indicadores'
@@ -28,7 +28,7 @@ import {
 } from '../api/ordenes'
 import { unidadDeCita, useCitas } from '../api/citas'
 import { nombresEstadoPedidoCliente, usePedidosLima } from '../api/pedidosLima'
-import { usePortalComprobantes, usePortalResumen, type PortalComprobante } from '../api/portal'
+import { obtenerRepresentacionPortal, rutaComprobantePortal, usePortalComprobantes, usePortalResumen, type PortalComprobante } from '../api/portal'
 import {
   nombresTipoItem,
   type CitaListResponse,
@@ -42,6 +42,9 @@ import { PERMISOS } from '../auth/acceso'
 import { entero, fechaCorta, fechaHora, importe, referenciaOrden, soles } from '../utils/formato'
 import { identificadorUnidad, lecturaIngresoOrden, lecturaMedidor, nombreTipoUnidad } from '../utils/unidades'
 import { textoDuracion } from '../utils/agenda'
+import { htmlComprobanteFiscal } from '../utils/comprobanteFiscal'
+import { descargarArchivo } from '../utils/descarga'
+import { abrirDocumento } from '../utils/impresion'
 
 const fila = (etiqueta: string, valor: string | number | null | undefined) =>
   valor === null || valor === undefined || valor === '' ? null : (
@@ -125,11 +128,22 @@ export function PortalClientePage() {
   const [agendando, setAgendando] = useState(false)
   const [modalFotos, setModalFotos] = useState(false)
   const [modalFormato, setModalFormato] = useState(false)
+  const [errorComprobante, setErrorComprobante] = useState<unknown>(null)
 
   const resumen = usePortalResumen()
   const vehiculos = useVehiculos()
   const ordenes = useOrdenes()
   const comprobantes = usePortalComprobantes()
+  const descargarComprobante = (comprobante: PortalComprobante, formato: 'xml' | 'cdr') => {
+    setErrorComprobante(null)
+    const numeracion = [comprobante.serie, comprobante.numero].filter(Boolean).join('-')
+    const nombre = formato === 'xml' ? `${numeracion}.xml` : `R-${numeracion}.zip`
+    descargarArchivo(rutaComprobantePortal(comprobante.id, formato), nombre).catch(setErrorComprobante)
+  }
+  const imprimirComprobante = (id: string) => {
+    setErrorComprobante(null)
+    abrirDocumento(async () => htmlComprobanteFiscal(await obtenerRepresentacionPortal(id))).catch(setErrorComprobante)
+  }
   const citas = useCitas({})
   const pedidos = usePedidosLima({})
   const detalle = useOrden(ordenVista ?? undefined)
@@ -265,7 +279,9 @@ export function PortalClientePage() {
       key: 'comprobante',
       render: (_, comprobante) => (
         <strong>
-          {comprobante.tipo} {[comprobante.serie, comprobante.numero].filter(Boolean).join('-')}
+          {comprobante.tipo === 'NotaCredito' ? 'Nota de crédito'
+            : comprobante.tipo === 'NotaDebito' ? 'Nota de débito' : comprobante.tipo}{' '}
+          {[comprobante.serie, comprobante.numero].filter(Boolean).join('-')}
         </strong>
       ),
     },
@@ -279,6 +295,17 @@ export function PortalClientePage() {
       align: 'right',
       render: (_, comprobante) => (
         <EtiquetaEstado tono={comprobante.estado === 'Anulado' ? 'apagado' : 'neutro'}>{comprobante.estado}</EtiquetaEstado>
+      ),
+    },
+    {
+      title: 'Archivos',
+      key: 'archivos',
+      render: (_, comprobante) => (
+        <Space>
+          {comprobante.tieneXmlFirmado && <Button type="link" onClick={() => descargarComprobante(comprobante, 'xml')}>XML</Button>}
+          {comprobante.tieneCdrIndividual && <Button type="link" onClick={() => descargarComprobante(comprobante, 'cdr')}>CDR</Button>}
+          {comprobante.tieneRepresentacionFiscal && <Button type="link" onClick={() => imprimirComprobante(comprobante.id)}>Ver e imprimir</Button>}
+        </Space>
       ),
     },
   ]
@@ -376,7 +403,7 @@ export function PortalClientePage() {
       label: 'Comprobantes',
       children: (
         <>
-          <AvisoError error={comprobantes.error} />
+          <AvisoError error={errorComprobante ?? comprobantes.error} />
           <Table
             rowKey="id"
             columns={columnasComprobantes}

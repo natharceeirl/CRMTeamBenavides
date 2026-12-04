@@ -41,6 +41,11 @@ public static class FacturacionServiceCollectionExtensions
         });
 
         services.AddSingleton<IAlmacenamientoComprobantes, AlmacenamientoComprobantesLocal>();
+        services.AddScoped<ArchivosDistribucionComprobante>();
+        services.AddSingleton<ITransporteSmtp, TransporteSmtpMailKit>();
+        services.AddScoped<IEnviadorCorreoComprobante>(sp => new EnviadorCorreoComprobante(
+            configuration, sp.GetRequiredService<ITransporteSmtp>(),
+            sp.GetRequiredService<ILogger<EnviadorCorreoComprobante>>()));
         services.AddSingleton<ICertificadoDigitalProvider, CertificadoDigitalArchivo>();
         services.AddScoped<IEmisionElectronicaService, EmisionElectronicaService>();
         services.AddScoped<ConfiguracionEmisorService>();

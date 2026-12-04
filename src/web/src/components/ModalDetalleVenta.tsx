@@ -13,7 +13,7 @@ import {
   useVenta,
 } from '../api/ventas'
 import { tieneSaldo, useRegistrarPagoVenta } from '../api/pagos'
-import { obtenerRepresentacionFiscal, rutaDescargaCdr, rutaDescargaXml, useComunicarBaja, useDescartarComprobante, useEmitirComprobante } from '../api/facturacion'
+import { obtenerRepresentacionFiscal, rutaDescargaCdr, rutaDescargaXml, useComunicarBaja, useDescartarComprobante, useDistribucionComprobante, useEmitirComprobante } from '../api/facturacion'
 import { GERENCIA, nombresGerencia } from '../api/ordenes'
 import { useConfiguracionEmpresa } from '../api/configuracion'
 import { etiquetaAfectacion, nombresTipoItem, type DetalleVentaResponse, type RegistrarComprobanteRequest } from '../api/tipos'
@@ -22,13 +22,14 @@ import { EtiquetaEstado, type TonoEstado } from './EtiquetaEstado'
 import { ModalEditarCotizacion, esVentaEditable } from './ModalEditarCotizacion'
 import { ModalRegistrarPago } from './ModalRegistrarPago'
 import { ModalNotaElectronica } from './ModalNotaElectronica'
+import { ModalEnviarComprobante } from './ModalEnviarComprobante'
 import { FormularioComprobante } from './FormularioComprobante'
 import { EstadoSunatTag } from './EstadoSunatTag'
 import { ResumenCobro } from './ResumenCobro'
 import { colores } from '../theme/tokens'
 import { fechaDia, fechaHora, importe, referenciaOrden, soles } from '../utils/formato'
 import { descargarArchivo } from '../utils/descarga'
-import { dentroPlazoBaja, estadosAceptados, estadosConCdr, estadosConEmision } from '../utils/facturacion'
+import { dentroPlazoBaja, estadosAceptados, estadosConEmision } from '../utils/facturacion'
 import { htmlComprobante } from '../utils/comprobante'
 import { htmlComprobanteFiscal } from '../utils/comprobanteFiscal'
 import { abrirDocumento } from '../utils/impresion'
@@ -101,11 +102,13 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
   const puedeAnular = tienePermiso(PERMISOS.ventasAnular)
   const puedeDeclarar = tienePermiso(PERMISOS.ventasDeclarar)
   const puedeEmitir = tienePermiso(PERMISOS.configuracionEditar)
+  const puedeDistribuir = puedeEmitir || tienePermiso(PERMISOS.ventasVer) || tienePermiso(PERMISOS.cajaConsultar)
   const [mostrarForm, setMostrarForm] = useState(false)
   const [modalPago, setModalPago] = useState(false)
   const [editandoCotizacion, setEditandoCotizacion] = useState(false)
   const [modalNota, setModalNota] = useState(false)
   const [modalBaja, setModalBaja] = useState(false)
+  const [modalCorreo, setModalCorreo] = useState(false)
   const [errorImpresion, setErrorImpresion] = useState<unknown>(null)
   const [errorDescarga, setErrorDescarga] = useState<unknown>(null)
   const [formularioBaja] = Form.useForm<{ motivo: string }>()
@@ -119,6 +122,9 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
   const pagar = useRegistrarPagoVenta()
   const actualizarDeclaracion = useActualizarDeclaracionVenta()
   const datos = venta.data
+  const estadoDistribucion = datos?.comprobante?.estadoSunat
+  const distribucion = useDistribucionComprobante(abierto && puedeDistribuir && estadoDistribucion && estadoDistribucion !== 'NoEnviado'
+    ? datos?.id : undefined)
   const numeroOrden = datos?.numeroOrdenServicio ?? null
 
   const handleCerrar = () => {
@@ -126,6 +132,7 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
     setEditandoCotizacion(false)
     setModalNota(false)
     setModalBaja(false)
+    setModalCorreo(false)
     setErrorImpresion(null)
     setErrorDescarga(null)
     if (modalBaja) formularioBaja.resetFields()
@@ -147,12 +154,13 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
     setMostrarForm(false)
   }
 
-  const descargar = (formato: 'xml' | 'cdr') => {
+  const descargar = (formato: 'xml' | 'cdr', esAdministrativo = false) => {
     const comprobante = datos?.comprobante
     if (!comprobante) return
     setErrorDescarga(null)
     const ruta = formato === 'xml' ? rutaDescargaXml(comprobante.id) : rutaDescargaCdr(comprobante.id)
-    descargarArchivo(ruta, `${comprobante.serie}-${comprobante.numero}.${formato === 'xml' ? 'xml' : 'zip'}`).catch(setErrorDescarga)
+    const nombre = `${esAdministrativo ? 'CDR-lote-' : ''}${comprobante.serie}-${comprobante.numero}.${formato === 'xml' ? 'xml' : 'zip'}`
+    descargarArchivo(ruta, nombre).catch(setErrorDescarga)
   }
 
   const cerrarBaja = () => {
@@ -199,7 +207,7 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
       width={820}
       destroyOnHidden
     >
-      <AvisoError error={venta.error ?? anular.error ?? descartar.error ?? emitir.error ?? errorImpresion ?? errorDescarga} />
+      <AvisoError error={venta.error ?? anular.error ?? descartar.error ?? emitir.error ?? errorImpresion ?? errorDescarga ?? distribucion.error} />
       {datos && (
         <>
           <table className="tabla-simple">
@@ -406,8 +414,16 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
                   {puedeEmitir && estadosConEmision.includes(estadoSunat ?? '') && (
                     <Button loading={emitir.isPending} onClick={() => emitir.mutate(datos.comprobante!.id)}>Emitir / Reintentar SUNAT</Button>
                   )}
-                  {estadoSunat && estadoSunat !== 'NoEnviado' && <Button type="link" onClick={() => descargar('xml')}>XML</Button>}
-                  {estadosConCdr.includes(estadoSunat ?? '') && <Button type="link" onClick={() => descargar('cdr')}>CDR</Button>}
+                  {distribucion.data?.tieneXmlFirmado && (
+                    <>
+                      <Button type="link" onClick={() => descargar('xml')}>XML</Button>
+                      <Button onClick={() => setModalCorreo(true)}>Enviar por correo</Button>
+                    </>
+                  )}
+                  {distribucion.data?.tieneCdrIndividual && <Button type="link" onClick={() => descargar('cdr')}>CDR</Button>}
+                  {puedeEmitir && distribucion.data?.tieneCdrAdministrativo && (
+                    <Button type="link" onClick={() => descargar('cdr', true)}>CDR de lote (administración)</Button>
+                  )}
                   {puedeAnular && aceptadoSunat && <Button onClick={() => setModalNota(true)}>Emitir nota</Button>}
                   {puedeAnular && aceptadoSunat && datos.comprobante.tipo === 'Factura' && dentroPlazoBaja(datos.comprobante.fechaCreacion) && (
                     <Button onClick={() => setModalBaja(true)}>Comunicación de baja</Button>
@@ -475,6 +491,10 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
           {datos.comprobante && modalNota && (
             <ModalNotaElectronica comprobante={datos.comprobante} detalles={datos.detalles}
               abierto={modalNota} onCerrar={() => setModalNota(false)} />
+          )}
+          {modalCorreo && distribucion.data?.tieneXmlFirmado && (
+            <ModalEnviarComprobante ventaId={datos.id} correoCliente={distribucion.data.correoCliente}
+              tieneCdrIndividual={distribucion.data.tieneCdrIndividual} onCerrar={() => setModalCorreo(false)} />
           )}
           {modalBaja && (
             <Modal title="Comunicación de baja" open onCancel={cerrarBaja}

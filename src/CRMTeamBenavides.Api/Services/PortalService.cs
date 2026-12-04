@@ -1,4 +1,5 @@
 using CRMTeamBenavides.Api.Features.Portal;
+using CRMTeamBenavides.Api.Services.Facturacion;
 using CRMTeamBenavides.Data;
 using CRMTeamBenavides.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -91,34 +92,59 @@ public class PortalService : IPortalService
         return ServiceResult<PortalResumenResponse>.Success(resumen);
     }
 
+    private static readonly EstadoSunat[] EstadosEntregados =
+        [EstadoSunat.Aceptado, EstadoSunat.AceptadoConObservaciones, EstadoSunat.DadoDeBaja];
+
+    private IQueryable<Comprobante> ComprobantesDelCliente(Guid clienteId) => _context.Comprobantes.AsNoTracking()
+        .Where(c => c.Activo && (
+            (c.Venta != null && c.Venta.Activo && c.Venta.ClienteId == clienteId)
+            || (c.VentaId == null && c.ComprobanteAfectado != null && c.ComprobanteAfectado.Activo
+                && c.ComprobanteAfectado.Venta != null && c.ComprobanteAfectado.Venta.Activo
+                && c.ComprobanteAfectado.Venta.ClienteId == clienteId
+                && (c.Tipo == "NotaCredito" || c.Tipo == "NotaDebito")
+                && EstadosEntregados.Contains(c.EstadoSunat))));
+
+    public Task<Comprobante?> ObtenerComprobanteElectronicoAsync(Guid clienteId, Guid comprobanteId, CancellationToken ct = default) =>
+        ComprobantesDelCliente(clienteId).FirstOrDefaultAsync(c => c.Id == comprobanteId
+            && EstadosEntregados.Contains(c.EstadoSunat) && c.XmlRutaRelativa != null && c.XmlRutaRelativa != "", ct);
+
     public async Task<ServiceResult<List<PortalComprobanteResponse>>> GetComprobantesAsync(Guid clienteId)
     {
-        var comprobantes = await _context.Comprobantes
+        var comprobantes = await ComprobantesDelCliente(clienteId)
             .Include(c => c.Venta)
+            .Include(c => c.ComprobanteAfectado).ThenInclude(c => c!.OrdenServicio)
+            .Include(c => c.ComprobanteAfectado).ThenInclude(c => c!.Venta)
             .Include(c => c.OrdenServicio)
-            .Where(c => c.Activo && c.Venta != null && c.Venta.ClienteId == clienteId && c.Venta.Activo)
             .OrderByDescending(c => c.FechaCreacion)
             .ToListAsync();
 
-        var responses = comprobantes.Select(c => new PortalComprobanteResponse(
-            Id: c.Id,
-            VentaId: c.VentaId ?? Guid.Empty,
-            OrdenServicioId: c.OrdenServicioId ?? c.Venta?.OrdenServicioId,
-            NumeroOrden: c.OrdenServicio?.NumeroOrden,
-            Tipo: c.Tipo.ToString(),
-            Serie: c.Serie,
-            Numero: c.Numero,
-            Fecha: c.FechaCreacion,
-            SubtotalGravado: c.SubtotalGravado,
-            SubtotalExonerado: c.SubtotalExonerado,
-            SubtotalInafecto: c.SubtotalInafecto,
-            PorcentajeIgv: c.PorcentajeIgv,
-            MontoIgv: c.MontoIgv,
-            Total: c.Total,
-            Estado: c.Estado.ToString(),
-            MetodoPagoPrincipal: c.MetodoPagoPrincipal,
-            Observaciones: c.Observaciones,
-            SubtotalGratuito: c.SubtotalGratuito)).ToList();
+        var responses = comprobantes.Select(c =>
+        {
+            var original = c.ComprobanteAfectado ?? c;
+            var tieneXml = EstadosEntregados.Contains(c.EstadoSunat) && !string.IsNullOrWhiteSpace(c.XmlRutaRelativa);
+            return new PortalComprobanteResponse(
+                Id: c.Id,
+                VentaId: original.VentaId ?? Guid.Empty,
+                OrdenServicioId: original.OrdenServicioId ?? original.Venta?.OrdenServicioId,
+                NumeroOrden: original.OrdenServicio?.NumeroOrden,
+                Tipo: c.Tipo,
+                Serie: c.Serie,
+                Numero: c.Numero,
+                Fecha: c.FechaCreacion,
+                SubtotalGravado: c.SubtotalGravado,
+                SubtotalExonerado: c.SubtotalExonerado,
+                SubtotalInafecto: c.SubtotalInafecto,
+                PorcentajeIgv: c.PorcentajeIgv,
+                MontoIgv: c.MontoIgv,
+                Total: c.Total,
+                Estado: c.Estado,
+                MetodoPagoPrincipal: c.MetodoPagoPrincipal,
+                Observaciones: c.Observaciones,
+                SubtotalGratuito: c.SubtotalGratuito,
+                TieneXmlFirmado: tieneXml,
+                TieneCdrIndividual: tieneXml && ArchivosDistribucionComprobante.TieneCdrIndividual(c),
+                TieneRepresentacionFiscal: tieneXml && c.Tipo is ("Factura" or "Boleta"));
+        }).ToList();
 
         return ServiceResult<List<PortalComprobanteResponse>>.Success(responses);
     }

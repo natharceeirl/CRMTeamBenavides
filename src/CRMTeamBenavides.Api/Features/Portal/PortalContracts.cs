@@ -29,7 +29,10 @@ public record PortalComprobanteResponse(
     string? MetodoPagoPrincipal,
     string? Observaciones,
     // Op. gratuitas: lo que valen las líneas gratuitas, con IGV. No se suma al total.
-    decimal SubtotalGratuito = 0m);
+    decimal SubtotalGratuito = 0m,
+    bool TieneXmlFirmado = false,
+    bool TieneCdrIndividual = false,
+    bool TieneRepresentacionFiscal = false);
 
 public record HistorialServicioItemResponse(
     Guid Id,

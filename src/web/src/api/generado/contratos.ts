@@ -905,6 +905,22 @@ export type DetraccionRepresentacionFiscal = {
   cuenta: string
 }
 
+export type DistribucionComprobanteResponse = {
+  correoCliente: string | null
+  tieneXmlFirmado: boolean
+  tieneCdrIndividual: boolean
+  tieneCdrAdministrativo: boolean
+}
+
+export type EnviarCorreoComprobanteRequest = {
+  correoDestino?: string | null
+}
+
+export type EnvioComprobanteCorreoResponse = {
+  correoDestino: string
+  adjuntoCdr: boolean
+}
+
 export type LineaRepresentacionFiscal = {
   descripcion: string
   cantidad: string
@@ -1751,6 +1767,9 @@ export type PortalComprobanteResponse = {
   metodoPagoPrincipal: string | null
   observaciones: string | null
   subtotalGratuito: number
+  tieneXmlFirmado: boolean
+  tieneCdrIndividual: boolean
+  tieneRepresentacionFiscal: boolean
 }
 
 export type PortalResumenResponse = {
