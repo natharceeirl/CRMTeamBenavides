@@ -1158,6 +1158,8 @@ export type ActualizarOrdenServicioRequest = {
   lecturaMedidorIngreso?: number | null
   tecnicoAsignadoId?: string | null
   reportarAYamaha?: boolean | null
+  numeroOrden?: string | null
+  fechaIngreso?: string | null
 }
 
 export type AgregarDetalleServicioRequest = {
@@ -1188,6 +1190,8 @@ export type AperturaOrdenServicioRequest = {
   unidadNueva?: UnidadNuevaRequest | null
   tiposAtencion?: TipoAtencion[] | null
   reportarAYamaha?: boolean
+  numeroOrden?: string | null
+  fechaIngreso?: string | null
 }
 
 export type AprobacionGerenciaRequest = {

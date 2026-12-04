@@ -45,7 +45,7 @@ import {
   type DetalleServicioResponse,
   type HistorialEstadoOrdenResponse,
 } from '../api/tipos'
-import { fechaHora, importe, referenciaOrden, soles } from '../utils/formato'
+import { fechaHora, fechaHoraConAnio, importe, referenciaOrden, soles } from '../utils/formato'
 import { lecturaIngresoOrden } from '../utils/unidades'
 import { useSesion } from '../auth/sesion'
 import { PERMISOS, fijaPreciosDeOrdenSinAprobacion } from '../auth/acceso'
@@ -304,8 +304,8 @@ export function OrdenDetallePage() {
           tamano="mediano"
           items={[
             { etiqueta: 'Cliente', valor: datos.clienteNombre },
-            { etiqueta: 'Ingreso', valor: fechaHora(fechaIngresoOrden(datos)) },
-            { etiqueta: 'Entrega estimada', valor: fechaHora(datos.fechaEstimadaEntrega) },
+            { etiqueta: 'Ingreso', valor: fechaHoraConAnio(fechaIngresoOrden(datos)) },
+            { etiqueta: 'Entrega estimada', valor: fechaHoraConAnio(datos.fechaEstimadaEntrega) },
             { etiqueta: 'Medidor al ingresar', valor: lecturaIngresoOrden(datos) },
             { etiqueta: 'Total', valor: datos.total > 0 || datos.subtotalGratuito > 0 ? soles(datos.total) : '—' },
           ]}

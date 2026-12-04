@@ -22,11 +22,13 @@ import {
 } from '../api/tipos'
 import { fechaCorta } from '../utils/formato'
 import {
+  LONGITUD_MAXIMA_NUMERO_ORDEN,
   MODALIDADES_ATENCION,
   TIPOS_ATENCION,
   reglaTiposAtencion,
   TIPOS_FALLA,
   motivoEntregaInvalida,
+  motivoIngresoInvalido,
   nombresEstado,
   useAbrirOrden,
   useOrdenes,
@@ -78,6 +80,8 @@ type Campos = {
   vehiculoId: string
   clienteNuevo: CamposClienteNuevo
   unidadNueva: CamposUnidadNueva
+  numeroOrden?: string
+  fechaIngreso?: Dayjs | null
   tecnicoAsignadoId?: string
   tiposAtencion: TipoAtencion[]
   modalidadAtencion: ModalidadAtencion
@@ -111,6 +115,7 @@ const camposClienteNuevo = (datos: ConsultaDocumentoResponse): CampoConsultado[]
 export function NuevaOrdenPage() {
   const navigate = useNavigate()
   const [formulario] = Form.useForm<Campos>()
+  const [ingresoInicial] = useState(() => dayjs())
   const { tienePermiso } = useSesion()
   const puedeAsignar = tienePermiso(PERMISOS.ordenesAsignarTecnico)
   const puedeBuscarCliente = tienePermiso(PERMISOS.clientesVer)
@@ -186,6 +191,8 @@ export function NuevaOrdenPage() {
   }, [datosCita, formulario])
 
   const vehiculoId = Form.useWatch('vehiculoId', formulario)
+  const fechaIngresoForm = Form.useWatch('fechaIngreso', formulario)
+  const referenciaIngreso = fechaIngresoForm ?? ingresoInicial
   const medidorUnidadNueva = Form.useWatch(['unidadNueva', 'tipoMedidor'], formulario)
   const unidad = registraUnidadNueva ? undefined : (vehiculos.data ?? []).find((vehiculo) => vehiculo.id === vehiculoId)
 
@@ -220,6 +227,8 @@ export function NuevaOrdenPage() {
   const enviar = async (campos: Campos) => {
     const lectura = campos.lecturaIngreso
     const base = {
+      numeroOrden: sinVacios(campos.numeroOrden),
+      fechaIngreso: campos.fechaIngreso ? campos.fechaIngreso.toISOString() : null,
       tecnicoAsignadoId: campos.tecnicoAsignadoId ?? null,
       // El tipo principal lo decide la API con la lista; se manda también para la app antigua.
       tipoAtencion: campos.tiposAtencion[0],
@@ -314,6 +323,7 @@ export function NuevaOrdenPage() {
           onFinish={enviar}
           scrollToFirstError
           initialValues={{
+            fechaIngreso: ingresoInicial,
             tiposAtencion: [0],
             modalidadAtencion: 0,
             clienteNuevo: { tipoDocumento: TIPO_DOCUMENTO_CLIENTE.dni },
@@ -531,6 +541,34 @@ export function NuevaOrdenPage() {
             <h2>Recepción</h2>
             <div className="formulario-grid">
               <Form.Item
+                label="Número de orden (OS)"
+                name="numeroOrden"
+                extra="Número libre de la orden. Si lo dejas vacío, el sistema asignará uno automáticamente."
+              >
+                <Input maxLength={LONGITUD_MAXIMA_NUMERO_ORDEN} placeholder="Ej. 1045, OS-000125 o OT-2026-01" />
+              </Form.Item>
+              <Form.Item
+                label="Fecha y hora de ingreso"
+                name="fechaIngreso"
+                extra="Puedes ingresar una fecha y hora anterior para órdenes históricas."
+                rules={[
+                  { required: true, message: 'Elige la fecha y hora de ingreso' },
+                  {
+                    validator: async (_, valor: Dayjs | null | undefined) => {
+                      const motivo = motivoIngresoInvalido(valor)
+                      if (motivo) throw new Error(motivo)
+                    },
+                  },
+                ]}
+              >
+                <DatePicker
+                  showTime={{ format: 'HH:mm' }}
+                  format="DD/MM/YYYY HH:mm"
+                  disabledDate={(dia) => dia.isAfter(dayjs(), 'day')}
+                  style={{ width: '100%' }}
+                />
+              </Form.Item>
+              <Form.Item
                 label="Tipo de atención"
                 name="tiposAtencion"
                 rules={[reglaTiposAtencion]}
@@ -547,11 +585,11 @@ export function NuevaOrdenPage() {
               <Form.Item
                 label="Entrega estimada"
                 name="fechaEstimadaEntrega"
+                dependencies={['fechaIngreso']}
                 rules={[
                   {
-                    // La unidad ingresa ahora: la entrega no puede quedar en el pasado.
                     validator: async (_, entrega: Dayjs | null | undefined) => {
-                      const motivo = motivoEntregaInvalida(entrega, dayjs())
+                      const motivo = motivoEntregaInvalida(entrega, referenciaIngreso)
                       if (motivo) throw new Error(motivo)
                     },
                   },
@@ -560,7 +598,7 @@ export function NuevaOrdenPage() {
                 <DatePicker
                   showTime={{ format: 'HH:mm' }}
                   format="DD/MM/YYYY HH:mm"
-                  disabledDate={(dia) => dia.isBefore(dayjs(), 'day')}
+                  disabledDate={(dia) => dia.isBefore(referenciaIngreso, 'day')}
                   style={{ width: '100%' }}
                 />
               </Form.Item>

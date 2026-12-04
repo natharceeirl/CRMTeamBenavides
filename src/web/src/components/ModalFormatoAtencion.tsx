@@ -4,7 +4,7 @@ import { useFormatoAtencionOrden } from '../api/ordenes'
 import type { FormatoAtencionItemDto } from '../api/tipos'
 import { AvisoError } from './AvisoError'
 import { EtiquetaEstado } from './EtiquetaEstado'
-import { entero, fechaHora, importe, nombreDeEnum, soles } from '../utils/formato'
+import { entero, fechaHoraConAnio, importe, nombreDeEnum, soles } from '../utils/formato'
 import { nombresEstado } from '../api/ordenes'
 import { abrirDocumento } from '../utils/impresion'
 import { htmlFormatoAtencion, nombresTiposAtencion, rasgosItemFormato } from '../utils/formatoAtencion'
@@ -133,8 +133,8 @@ export function ModalFormatoAtencion({ abierto, ordenServicioId, onCerrar }: Rea
                     </EtiquetaEstado>
                   </td>
                 </tr>
-                {fila('Ingreso', fechaHora(datos.orden.fechaIngreso))}
-                {fila('Entrega estimada', datos.orden.fechaEstimadaEntrega ? fechaHora(datos.orden.fechaEstimadaEntrega) : null)}
+                {fila('Ingreso', fechaHoraConAnio(datos.orden.fechaIngreso))}
+                {fila('Entrega estimada', datos.orden.fechaEstimadaEntrega ? fechaHoraConAnio(datos.orden.fechaEstimadaEntrega) : null)}
                 {fila('Tipo de atención', `${nombresTiposAtencion(datos.orden)} · ${nombreDeEnum(datos.orden.modalidadAtencion)}`)}
                 {fila('Técnico', datos.trabajo.tecnicoResponsable ?? 'Sin asignar')}
                 {fila('Falla reportada', datos.trabajo.motivoFalla)}

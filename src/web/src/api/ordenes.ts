@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Dayjs } from 'dayjs'
+import dayjs, { type Dayjs } from 'dayjs'
 import { solicitar } from './http'
 import { avisoSegun, type AvisoExito } from './avisos'
 import { clavesPortal } from './portal'
@@ -238,6 +238,141 @@ export function fechaIngresoOrden(orden: { fechaApertura: string; fechaIngreso?:
   return orden.fechaApertura
 }
 
+export const LONGITUD_MAXIMA_NUMERO_ORDEN = 50
+
+const esDigitoAscii = (codigo: number) => codigo >= 48 && codigo <= 57
+
+/**
+ * Comparación natural para números de OS: segmentos numéricos por valor real
+ * ("2" < "10", "OS-000002" < "OS-000010") y segmentos de texto sin distinguir
+ * mayúsculas. Replica exactamente NumeroOrdenHelper.CompararNatural del backend.
+ */
+export function compararNumeroOrden(a: string | null | undefined, b: string | null | undefined): number {
+  const sa = a?.trim() ?? ''
+  const sb = b?.trim() ?? ''
+
+  if (!sa && !sb) return 0
+  if (!sa) return 1
+  if (!sb) return -1
+
+  let ia = 0
+  let ib = 0
+
+  while (ia < sa.length && ib < sb.length) {
+    const aDig = esDigitoAscii(sa.charCodeAt(ia))
+    const bDig = esDigitoAscii(sb.charCodeAt(ib))
+
+    if (aDig && bDig) {
+      let finA = ia
+      while (finA < sa.length && esDigitoAscii(sa.charCodeAt(finA))) finA++
+      let finB = ib
+      while (finB < sb.length && esDigitoAscii(sb.charCodeAt(finB))) finB++
+
+      const segA = sa.slice(ia, finA).replace(/^0+/, '')
+      const segB = sb.slice(ib, finB).replace(/^0+/, '')
+
+      if (segA.length !== segB.length) return segA.length - segB.length
+      if (segA !== segB) return segA < segB ? -1 : 1
+
+      ia = finA
+      ib = finB
+    } else if (!aDig && !bDig) {
+      let finA = ia
+      while (finA < sa.length && !esDigitoAscii(sa.charCodeAt(finA))) finA++
+      let finB = ib
+      while (finB < sb.length && !esDigitoAscii(sb.charCodeAt(finB))) finB++
+
+      const txtA = sa.slice(ia, finA).toLowerCase()
+      const txtB = sb.slice(ib, finB).toLowerCase()
+      if (txtA !== txtB) return txtA < txtB ? -1 : 1
+
+      ia = finA
+      ib = finB
+    } else {
+      return aDig ? -1 : 1
+    }
+  }
+
+  if (ia < sa.length) return 1
+  if (ib < sb.length) return -1
+
+  const lowA = sa.toLowerCase()
+  const lowB = sb.toLowerCase()
+  if (lowA !== lowB) return lowA < lowB ? -1 : 1
+  if (sa !== sb) return sa < sb ? -1 : 1
+  return 0
+}
+
+export type OrdenOrdenesCampo = 'numeroOrden' | 'fechaIngreso' | 'fechaEstimadaEntrega'
+export type DireccionOrden = 'asc' | 'desc'
+
+/**
+ * Ordena una lista de órdenes por número (orden natural), fecha de ingreso o
+ * entrega estimada. Los valores vacíos/nulos quedan siempre al final.
+ */
+export function ordenarOrdenes(
+  ordenes: readonly OrdenServicioResponse[],
+  campo: OrdenOrdenesCampo,
+  direccion: DireccionOrden,
+): OrdenServicioResponse[] {
+  const factor = direccion === 'asc' ? 1 : -1
+  return [...ordenes].sort((a, b) => {
+    const ingresoA = new Date(fechaIngresoOrden(a)).getTime()
+    const ingresoB = new Date(fechaIngresoOrden(b)).getTime()
+
+    if (campo === 'fechaIngreso') {
+      if (ingresoA !== ingresoB) return (ingresoA - ingresoB) * factor
+      return compararNumeroOrden(a.numeroOrden, b.numeroOrden) * factor
+    }
+
+    if (campo === 'fechaEstimadaEntrega') {
+      const entregaA = a.fechaEstimadaEntrega ? new Date(a.fechaEstimadaEntrega).getTime() : null
+      const entregaB = b.fechaEstimadaEntrega ? new Date(b.fechaEstimadaEntrega).getTime() : null
+      if (entregaA == null && entregaB == null) return ingresoB - ingresoA
+      if (entregaA == null) return 1
+      if (entregaB == null) return -1
+      if (entregaA !== entregaB) return (entregaA - entregaB) * factor
+      return ingresoB - ingresoA
+    }
+
+    const numA = a.numeroOrden?.trim() ?? ''
+    const numB = b.numeroOrden?.trim() ?? ''
+    if (!numA && !numB) return ingresoB - ingresoA
+    if (!numA) return 1
+    if (!numB) return -1
+
+    const cmp = compararNumeroOrden(numA, numB)
+    if (cmp !== 0) return cmp * factor
+    return ingresoB - ingresoA
+  })
+}
+
+/**
+ * Valida la fecha y hora de ingreso real. Permite fechas pasadas (históricas),
+ * rechaza fechas futuras (con 5 minutos de tolerancia por reloj local) y verifica
+ * coherencia con salida y cierre cuando existen.
+ */
+export function motivoIngresoInvalido(
+  ingreso: Dayjs | null | undefined,
+  opciones: { ahora?: Dayjs; fechaSalida?: string | null; fechaCierre?: string | null } = {},
+): string | null {
+  if (!ingreso) return null
+  const ahora = opciones.ahora ?? dayjs()
+  if (ingreso.year() <= 1900) {
+    return 'La fecha y hora de ingreso no es válida.'
+  }
+  if (ingreso.isAfter(ahora.add(5, 'minute'))) {
+    return 'La fecha y hora de ingreso no puede ser futura.'
+  }
+  if (opciones.fechaSalida && ingreso.isAfter(dayjs(opciones.fechaSalida), 'minute')) {
+    return 'La fecha y hora de ingreso no puede ser posterior a la fecha de salida.'
+  }
+  if (opciones.fechaCierre && ingreso.isAfter(dayjs(opciones.fechaCierre), 'minute')) {
+    return 'La fecha y hora de ingreso no puede ser posterior a la fecha de cierre.'
+  }
+  return null
+}
+
 /**
  * La entrega estimada no puede quedar antes del ingreso de la unidad. Se compara
  * por minuto porque el selector no maneja segundos.
@@ -247,7 +382,7 @@ export function motivoEntregaInvalida(entrega: Dayjs | null | undefined, ingreso
   return `La entrega estimada no puede ser anterior al ingreso (${ingreso.format('DD/MM/YYYY HH:mm')}).`
 }
 
-/** Filtros que acepta GET /api/ordenes-servicio. La búsqueda y las fechas las resuelve la API. */
+/** Filtros que acepta GET /api/ordenes-servicio. La búsqueda, fechas y ordenamiento los resuelve la API. */
 export type FiltrosOrdenes = {
   estado?: number
   vehiculoId?: string
@@ -256,6 +391,8 @@ export type FiltrosOrdenes = {
   busqueda?: string
   fechaDesde?: string
   fechaHasta?: string
+  ordenarPor?: OrdenOrdenesCampo
+  direccion?: DireccionOrden
 }
 
 export const clavesOrdenes = {
@@ -277,6 +414,8 @@ export function useOrdenes(filtros: FiltrosOrdenes = {}, habilitado = true) {
       if (filtros.busqueda?.trim()) parametros.set('busqueda', filtros.busqueda.trim())
       if (filtros.fechaDesde) parametros.set('fechaDesde', filtros.fechaDesde)
       if (filtros.fechaHasta) parametros.set('fechaHasta', filtros.fechaHasta)
+      if (filtros.ordenarPor) parametros.set('ordenarPor', filtros.ordenarPor)
+      if (filtros.direccion) parametros.set('direccion', filtros.direccion)
       const consulta = parametros.toString()
       return solicitar<OrdenServicioResponse[]>(
         `/ordenes-servicio${consulta ? `?${consulta}` : ''}`,
@@ -355,8 +494,11 @@ export function useEnviarPresupuesto() {
     meta: { exito: 'Presupuesto enviado al cliente' },
     mutationFn: (id: string) =>
       solicitar<OrdenServicioResponse>(`/ordenes-servicio/${id}/enviar-presupuesto`, { metodo: 'POST' }),
-    onSuccess: async () => {
-      await consultas.invalidateQueries({ queryKey: clavesOrdenes.todas })
+    onSuccess: async (_, id) => {
+      await Promise.all([
+        consultas.invalidateQueries({ queryKey: clavesOrdenes.todas }),
+        consultas.invalidateQueries({ queryKey: ['formato-atencion', id] }),
+      ])
     },
   })
 }
@@ -389,8 +531,11 @@ export function useActualizarOrden() {
         metodo: 'PUT',
         cuerpo: datos,
       }),
-    onSuccess: async () => {
-      await consultas.invalidateQueries({ queryKey: clavesOrdenes.todas })
+    onSuccess: async (_, { id }) => {
+      await Promise.all([
+        consultas.invalidateQueries({ queryKey: clavesOrdenes.todas }),
+        consultas.invalidateQueries({ queryKey: ['formato-atencion', id] }),
+      ])
     },
   })
 }
@@ -405,8 +550,11 @@ export function useRegistrarDiagnostico() {
         metodo: 'PUT',
         cuerpo: datos,
       }),
-    onSuccess: async () => {
-      await consultas.invalidateQueries({ queryKey: clavesOrdenes.todas })
+    onSuccess: async (_, { id }) => {
+      await Promise.all([
+        consultas.invalidateQueries({ queryKey: clavesOrdenes.todas }),
+        consultas.invalidateQueries({ queryKey: ['formato-atencion', id] }),
+      ])
     },
   })
 }
@@ -476,8 +624,11 @@ export function useCambiarEstado() {
         metodo: 'PUT',
         cuerpo: datos,
       }),
-    onSuccess: async () => {
-      await consultas.invalidateQueries({ queryKey: clavesOrdenes.todas })
+    onSuccess: async (_, { id }) => {
+      await Promise.all([
+        consultas.invalidateQueries({ queryKey: clavesOrdenes.todas }),
+        consultas.invalidateQueries({ queryKey: ['formato-atencion', id] }),
+      ])
     },
   })
 }

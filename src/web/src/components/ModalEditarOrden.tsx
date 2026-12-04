@@ -1,6 +1,7 @@
 import dayjs, { type Dayjs } from 'dayjs'
 import { DatePicker, Form, Input, InputNumber, Modal, Select } from 'antd'
 import {
+  LONGITUD_MAXIMA_NUMERO_ORDEN,
   MODALIDADES_ATENCION,
   TIPOS_ATENCION,
   reglaTiposAtencion,
@@ -8,6 +9,7 @@ import {
   TIPOS_FALLA,
   fechaIngresoOrden,
   motivoEntregaInvalida,
+  motivoIngresoInvalido,
   useActualizarOrden,
   useOrdenes,
 } from '../api/ordenes'
@@ -22,6 +24,8 @@ type Props = {
 }
 
 type Campos = {
+  numeroOrden?: string
+  fechaIngreso?: Dayjs | null
   tiposAtencion?: TipoAtencion[]
   modalidadAtencion?: ModalidadAtencion
   tipoFalla?: TipoFalla
@@ -42,13 +46,15 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
 
   const enHoras = ordenMidePorHoras(orden)
   const ingreso = dayjs(fechaIngresoOrden(orden))
+  const fechaIngresoForm = Form.useWatch('fechaIngreso', formulario)
+  const ingresoEfectivo = fechaIngresoForm ?? ingreso
 
   // La lectura de esta orden no puede ser menor que la de las órdenes que la
   // unidad tuvo antes. La lectura actual de la unidad no cuenta: pudo
   // registrarse después de esta orden.
   const ordenesDeLaUnidad = useOrdenes({ vehiculoId: orden.vehiculoId }, abierto)
   const anteriores = (ordenesDeLaUnidad.data ?? []).filter(
-    (otra) => otra.id !== orden.id && dayjs(fechaIngresoOrden(otra)).isBefore(ingreso),
+    (otra) => otra.id !== orden.id && dayjs(fechaIngresoOrden(otra)).isBefore(ingresoEfectivo),
   )
   const lecturaAnterior = ultimaLecturaRegistrada(enHoras, null, anteriores)
 
@@ -58,9 +64,15 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
   }
 
   const enviar = async (campos: Campos) => {
+    const numeroRecortado = campos.numeroOrden?.trim() ?? ''
+    const cambiaNumero = Boolean(numeroRecortado) && numeroRecortado !== (orden.numeroOrden ?? '')
+    const cambiaFechaIngreso = campos.fechaIngreso != null && !campos.fechaIngreso.isSame(ingreso, 'minute')
+
     await actualizar.mutateAsync({
       id: orden.id,
       datos: {
+        numeroOrden: cambiaNumero ? numeroRecortado : null,
+        fechaIngreso: cambiaFechaIngreso ? campos.fechaIngreso!.toISOString() : null,
         tipoAtencion: campos.tiposAtencion?.[0],
         tiposAtencion: campos.tiposAtencion,
         modalidadAtencion: campos.modalidadAtencion,
@@ -94,6 +106,8 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
         requiredMark={false}
         onFinish={enviar}
         initialValues={{
+          numeroOrden: orden.numeroOrden ?? '',
+          fechaIngreso: ingreso,
           tiposAtencion: tiposAtencionDe(orden) as TipoAtencion[],
           modalidadAtencion: orden.modalidadAtencionId ?? 0,
           tipoFalla: orden.tipoFallaId ?? undefined,
@@ -104,6 +118,36 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
         }}
       >
         <div className="formulario-grid">
+          <Form.Item
+            label="Número de orden (OS)"
+            name="numeroOrden"
+            rules={[{ required: true, whitespace: true, message: 'Ingresa el número de orden' }]}
+          >
+            <Input maxLength={LONGITUD_MAXIMA_NUMERO_ORDEN} placeholder="Ej. 1045, OS-000125 o OT-2026-01" />
+          </Form.Item>
+          <Form.Item
+            label="Fecha y hora de ingreso"
+            name="fechaIngreso"
+            rules={[
+              { required: true, message: 'Elige la fecha y hora de ingreso' },
+              {
+                validator: async (_, valor: Dayjs | null | undefined) => {
+                  const motivo = motivoIngresoInvalido(valor, {
+                    fechaSalida: orden.fechaSalida,
+                    fechaCierre: orden.fechaCierre,
+                  })
+                  if (motivo) throw new Error(motivo)
+                },
+              },
+            ]}
+          >
+            <DatePicker
+              showTime={{ format: 'HH:mm' }}
+              format="DD/MM/YYYY HH:mm"
+              disabledDate={(dia) => dia.isAfter(dayjs(), 'day')}
+              style={{ width: '100%' }}
+            />
+          </Form.Item>
           <Form.Item label="Tipo de atención" name="tiposAtencion" rules={[reglaTiposAtencion]}>
             <Select mode="multiple" options={TIPOS_ATENCION} placeholder="Elige el tipo de atención" />
           </Form.Item>
@@ -116,10 +160,11 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
           <Form.Item
             label="Entrega estimada"
             name="fechaEstimadaEntrega"
+            dependencies={['fechaIngreso']}
             rules={[
               {
                 validator: async (_, entrega: Dayjs | null | undefined) => {
-                  const motivo = motivoEntregaInvalida(entrega, ingreso)
+                  const motivo = motivoEntregaInvalida(entrega, ingresoEfectivo)
                   if (motivo) throw new Error(motivo)
                 },
               },
@@ -128,7 +173,7 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
             <DatePicker
               showTime={{ format: 'HH:mm' }}
               format="DD/MM/YYYY HH:mm"
-              disabledDate={(dia) => dia.isBefore(ingreso, 'day')}
+              disabledDate={(dia) => dia.isBefore(ingresoEfectivo, 'day')}
               style={{ width: '100%' }}
             />
           </Form.Item>
