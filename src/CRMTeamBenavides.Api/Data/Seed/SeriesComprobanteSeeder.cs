@@ -18,8 +18,8 @@ public static class SeriesComprobanteSeeder
     {
         (TipoComprobante.Factura, "F003", "Factura electrónica"),
         (TipoComprobante.Boleta, "B003", "Boleta de venta electrónica"),
-        (TipoComprobante.NotaCredito, "FC03", "Nota de crédito electrónica (facturas)"),
-        (TipoComprobante.NotaCredito, "BC03", "Nota de crédito electrónica (boletas)"),
+        (TipoComprobante.NotaCredito, SerieComprobanteService.SerieNotaCreditoFactura, "Nota de crédito electrónica (facturas)"),
+        (TipoComprobante.NotaCredito, SerieComprobanteService.SerieNotaCreditoBoleta, "Nota de crédito electrónica (boletas)"),
         (TipoComprobante.NotaDebito, "FD03", "Nota de débito electrónica (facturas)"),
         (TipoComprobante.NotaDebito, "BD03", "Nota de débito electrónica (boletas)")
     };

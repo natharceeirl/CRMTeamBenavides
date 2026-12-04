@@ -6,6 +6,7 @@ using CRMTeamBenavides.Api.Features.Ventas;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Api.Services.Facturacion;
 using CRMTeamBenavides.Data;
+using CRMTeamBenavides.Data.Seed;
 using CRMTeamBenavides.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -589,25 +590,54 @@ public class ResumenDiarioYColaTests : IDisposable
         Assert.Equal(0, await Cola().ProcesarLoteAsync());
     }
 
-    [Fact]
-    public async Task Anular_FacturaAceptada_AnulaYEmiteNotaDeCredito()
+    [Theory]
+    [InlineData("Factura", "F003", "FC03")]
+    [InlineData("Boleta", "B003", "BC03")]
+    [InlineData("Factura", "F001", "FC03")]
+    [InlineData("Boleta", "B001", "BC03")]
+    public async Task Anular_ComprobanteAceptado_EmiteNotaDeCreditoConTalonario03(
+        string tipo, string serieOriginal, string serieNota)
     {
         await AgregarEmisorAsync();
-        var factura = await AgregarVentaAsync(ClienteRuc());
-        await Ventas().RegistrarComprobanteAsync(factura.Id, new RegistrarComprobanteRequest("Factura"));
-        await Cola().ProcesarLoteAsync(); // SUNAT (mock) acepta la factura
+        await SeriesComprobanteSeeder.SeedAsync(_context);
+        var contador = await _context.SeriesComprobante.SingleAsync(s => s.Serie == serieNota);
+        contador.NumeroInicial = 16;
+        contador.UltimoNumero = 17;
+        await _context.SaveChangesAsync();
 
-        var resultado = await Ventas().AnularComprobanteAsync(factura.Id);
+        var esBoleta = tipo == "Boleta";
+        var venta = await AgregarVentaAsync(esBoleta ? ClienteDni() : ClienteRuc());
+        var ventas = Ventas();
+        var registro = await ventas.RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(tipo, serieOriginal));
+        Assert.True(registro.IsSuccess, registro.Error);
+        if (esBoleta)
+        {
+            await Resumenes().ArmarPendientesAsync();
+        }
+
+        var cola = Cola();
+        await cola.ProcesarLoteAsync();
+        if (esBoleta)
+        {
+            await AdelantarTicketAsync();
+            await cola.ProcesarLoteAsync();
+        }
+
+        var original = await _context.Comprobantes.SingleAsync();
+        Assert.Equal(EstadoSunat.Aceptado, original.EstadoSunat);
+        var resultado = await ventas.AnularComprobanteAsync(venta.Id);
 
         Assert.True(resultado.IsSuccess, resultado.Error);
-        var original = await _context.Comprobantes.FirstAsync(c => c.Tipo == "Factura");
         Assert.Equal("Anulado", original.Estado);
         Assert.Equal(EstadoSunat.Aceptado, original.EstadoSunat); // el original sigue válido ante SUNAT
 
-        var nota = await _context.Comprobantes.Include(c => c.DetallesNota).FirstAsync(c => c.Tipo == "NotaCredito");
+        var nota = await _context.Comprobantes.Include(c => c.DetallesNota).SingleAsync(c => c.Tipo == "NotaCredito");
         Assert.Equal(original.Id, nota.ComprobanteAfectadoId);
         Assert.Null(nota.VentaId);
         Assert.Equal(CatalogosSunat.NcAnulacionOperacion, nota.CodigoMotivoNota);
+        Assert.Equal(serieNota, nota.Serie);
+        Assert.Equal("000018", nota.Numero);
+        Assert.Equal(18, contador.UltimoNumero);
         Assert.Equal(218m, nota.Total);
         Assert.Equal(2, nota.DetallesNota.Count);
         Assert.Equal(EstadoSunat.EnColaEnvio, nota.EstadoSunat);
