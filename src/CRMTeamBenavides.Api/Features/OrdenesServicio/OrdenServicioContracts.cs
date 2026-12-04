@@ -81,6 +81,15 @@ public record ActualizarOrdenServicioRequest(
     DateTime? FechaIngreso = null);
 
 /// <summary>
+/// Corrección acotada del número de OS y/o la fecha y hora de ingreso.
+/// Permitida en cualquier estado de la orden (incluidas Entregada y Cancelada)
+/// sin habilitar la edición del resto de datos de una orden cerrada.
+/// </summary>
+public record ActualizarIdentificacionOrdenRequest(
+    string? NumeroOrden = null,
+    DateTime? FechaIngreso = null);
+
+/// <summary>
 /// <c>PrecioIncluyeIgv</c> solo vale para mano de obra y terceros: si el precio escrito
 /// ya incluye IGV. Sin él, va sin IGV, como antes. El repuesto y el servicio lo toman
 /// de su catálogo.

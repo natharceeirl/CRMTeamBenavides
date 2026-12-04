@@ -126,4 +126,46 @@ describe('ModalEditarOrden', () => {
     expect(cuerpo.fechaIngreso).toBeNull()
     expect(cuerpo.observaciones).toBe('Solo cambié observaciones')
   })
+
+  it('en modo soloIdentificacion (orden entregada o cancelada) solo muestra número y fecha y llama a PATCH /identificacion', async () => {
+    const usuario = userEvent.setup()
+    const ordenEntregada: OrdenServicioDetalleResponse = {
+      ...ordenDetalleBase,
+      estado: 'Entregada',
+      estadoId: 5,
+      fechaSalida: '2026-11-22T18:00:00Z',
+      fechaCierre: '2026-11-22T18:00:00Z',
+    }
+    const { llamadas } = apiFalsa({
+      'PATCH /ordenes-servicio/o1/identificacion': () => ({ ...ordenEntregada, numeroOrden: '1099-C' }),
+    })
+
+    montar(<ModalEditarOrden abierto orden={ordenEntregada} soloIdentificacion onCerrar={vi.fn()} />)
+
+    // Solo permite corregir número y fecha/hora de ingreso; los demás campos NO se muestran
+    expect(screen.queryByLabelText('Observaciones de recepción')).toBeNull()
+    expect(screen.queryByLabelText('Falla o pedido del cliente')).toBeNull()
+    expect(screen.queryByLabelText('Tipo de atención')).toBeNull()
+
+    const campoNumero = screen.getByLabelText('Número de orden (OS)') as HTMLInputElement
+    await usuario.clear(campoNumero)
+    await usuario.type(campoNumero, '1099-C')
+
+    const campoIngreso = screen.getByLabelText('Fecha y hora de ingreso') as HTMLInputElement
+    await usuario.clear(campoIngreso)
+    await usuario.type(campoIngreso, '19/11/2026 10:15{Enter}')
+
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await vi.waitFor(() =>
+      expect(llamadas.some((l) => l.metodo === 'PATCH' && l.ruta === '/ordenes-servicio/o1/identificacion')).toBe(true),
+    )
+    const cuerpo = JSON.parse(String(llamadas.find((l) => l.metodo === 'PATCH')?.cuerpo))
+    expect(cuerpo).toEqual({
+      numeroOrden: '1099-C',
+      fechaIngreso: dayjs('2026-11-19 10:15').toISOString(),
+    })
+    // Nunca invoca PUT general para órdenes cerradas
+    expect(llamadas.some((l) => l.metodo === 'PUT')).toBe(false)
+  }, 15_000)
 })

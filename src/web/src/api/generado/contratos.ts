@@ -1143,6 +1143,11 @@ export type ActualizarDetalleServicioRequest = {
   tipoAfectacionIgv?: TipoAfectacionIgv | null
 }
 
+export type ActualizarIdentificacionOrdenRequest = {
+  numeroOrden?: string | null
+  fechaIngreso?: string | null
+}
+
 export type ActualizarOrdenServicioRequest = {
   motivoFalla?: string | null
   diagnostico?: string | null

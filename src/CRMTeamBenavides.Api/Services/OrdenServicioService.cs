@@ -284,7 +284,9 @@ public class OrdenServicioService : IOrdenServicioService
             return ServiceResult<OrdenServicioResponse>.Invalid(errorTipos);
         }
 
-        var (numeroOrdenManual, errorNumero) = NumeroOrdenHelper.NormalizarYValidar(request.NumeroOrden);
+        // En creación, un número omitido o en blanco delega a la generación automática disponible.
+        var numeroSolicitado = string.IsNullOrWhiteSpace(request.NumeroOrden) ? null : request.NumeroOrden;
+        var (numeroOrdenManual, errorNumero) = NumeroOrdenHelper.NormalizarYValidar(numeroSolicitado);
         if (errorNumero is not null)
         {
             return ServiceResult<OrdenServicioResponse>.Invalid(errorNumero);
@@ -724,7 +726,8 @@ public class OrdenServicioService : IOrdenServicioService
         Guid id,
         ActualizarOrdenServicioRequest request,
         Guid? soloTecnicoId = null,
-        Guid? usuarioId = null)
+        Guid? usuarioId = null,
+        bool puedeCorregirCerradas = false)
     {
         var orden = await _context.OrdenesServicio
             .Include(o => o.Vehiculo)
@@ -743,10 +746,28 @@ public class OrdenServicioService : IOrdenServicioService
             return ServiceResult<OrdenServicioResponse>.Forbidden("No tiene autorización para modificar órdenes asignadas a otro técnico.");
         }
 
-        if (orden.Estado == EstadoOrdenServicio.Cancelada || orden.Estado == EstadoOrdenServicio.Entregada)
+        var esTerminal = orden.Estado == EstadoOrdenServicio.Cancelada || orden.Estado == EstadoOrdenServicio.Entregada;
+        if (esTerminal)
         {
-            return ServiceResult<OrdenServicioResponse>.Invalid(
-                $"No se pueden modificar datos en una orden que se encuentra en estado '{orden.Estado}'.");
+            if (TieneOtrosCamposDeActualizacion(request))
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(
+                    $"No se pueden modificar datos generales en una orden en estado '{orden.Estado}'. Solo se permite corregir el número de orden y la fecha y hora de ingreso.");
+            }
+
+            if (request.NumeroOrden is null && !request.FechaIngreso.HasValue)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(
+                    $"No se pueden modificar datos en una orden que se encuentra en estado '{orden.Estado}'.");
+            }
+
+            if (!puedeCorregirCerradas)
+            {
+                return ServiceResult<OrdenServicioResponse>.Forbidden(
+                    "No tiene autorización para corregir el número de orden o la fecha de ingreso en una orden cerrada.");
+            }
+
+            return await AplicarCambioIdentificacionAsync(orden, request.NumeroOrden, request.FechaIngreso, usuarioId);
         }
 
         var (numeroOrdenNuevo, errorNumero) = NumeroOrdenHelper.NormalizarYValidar(request.NumeroOrden);
@@ -886,12 +907,163 @@ public class OrdenServicioService : IOrdenServicioService
                 new
                 {
                     OrdenServicioId = orden.Id,
+                    EstadoOrden = orden.Estado.ToString(),
                     NumeroOrdenAnterior = cambiaNumeroOrden ? numeroAnterior : null,
                     NumeroOrdenNuevo = cambiaNumeroOrden ? orden.NumeroOrden : null,
                     FechaIngresoAnterior = cambiaFechaIngreso ? (DateTime?)fechaIngresoAnterior : null,
                     FechaIngresoNueva = cambiaFechaIngreso ? (DateTime?)orden.FechaIngreso : null
                 });
         }
+
+        return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden));
+    }
+
+    public async Task<ServiceResult<OrdenServicioResponse>> ActualizarIdentificacionAsync(
+        Guid id,
+        ActualizarIdentificacionOrdenRequest request,
+        Guid? soloTecnicoId = null,
+        Guid? usuarioId = null)
+    {
+        if (request.NumeroOrden is null && !request.FechaIngreso.HasValue)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(
+                "Debe indicar al menos el número de orden o la fecha y hora de ingreso a actualizar.");
+        }
+
+        var orden = await _context.OrdenesServicio
+            .Include(o => o.Vehiculo)
+                .ThenInclude(v => v.Cliente)
+            .Include(o => o.Cliente)
+            .Include(o => o.TecnicoAsignado)
+            .FirstOrDefaultAsync(o => o.Id == id && o.Activo);
+
+        if (orden is null)
+        {
+            return ServiceResult<OrdenServicioResponse>.NotFound();
+        }
+
+        if (soloTecnicoId.HasValue && orden.TecnicoAsignadoId != soloTecnicoId.Value)
+        {
+            return ServiceResult<OrdenServicioResponse>.Forbidden(
+                "No tiene autorización para modificar órdenes asignadas a otro técnico.");
+        }
+
+        return await AplicarCambioIdentificacionAsync(orden, request.NumeroOrden, request.FechaIngreso, usuarioId);
+    }
+
+    private static bool TieneOtrosCamposDeActualizacion(ActualizarOrdenServicioRequest request) =>
+        request.MotivoFalla is not null
+        || request.Diagnostico is not null
+        || request.Solucion is not null
+        || request.Observaciones is not null
+        || request.FechaEstimadaEntrega.HasValue
+        || request.TipoAtencion.HasValue
+        || request.ModalidadAtencion.HasValue
+        || request.TipoFalla.HasValue
+        || request.TiposAtencion is not null
+        || request.KilometrajeIngreso.HasValue
+        || request.HorasUsoIngreso.HasValue
+        || request.LecturaMedidorIngreso.HasValue
+        || request.TecnicoAsignadoId.HasValue
+        || request.ReportarAYamaha.HasValue;
+
+    /// <summary>
+    /// Corrige únicamente el número visible de la OS y/o su fecha y hora de ingreso.
+    /// Opera en todos los estados (incluidas Entregada y Cancelada) sin tocar ningún otro dato de la orden.
+    /// </summary>
+    private async Task<ServiceResult<OrdenServicioResponse>> AplicarCambioIdentificacionAsync(
+        OrdenServicio orden,
+        string? numeroOrdenSolicitado,
+        DateTime? fechaIngresoSolicitada,
+        Guid? usuarioId)
+    {
+        var (numeroOrdenNuevo, errorNumero) = NumeroOrdenHelper.NormalizarYValidar(numeroOrdenSolicitado);
+        if (errorNumero is not null)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(errorNumero);
+        }
+
+        var numeroAnterior = orden.NumeroOrden;
+        var cambiaNumeroOrden = numeroOrdenNuevo is not null
+            && !string.Equals(numeroAnterior, numeroOrdenNuevo, StringComparison.Ordinal);
+
+        if (cambiaNumeroOrden && await ExisteNumeroOrdenAsync(numeroOrdenNuevo!, excluirOrdenId: orden.Id))
+        {
+            return ServiceResult<OrdenServicioResponse>.Conflict(
+                $"Ya existe otra orden de servicio con el número '{numeroOrdenNuevo}'.");
+        }
+
+        var ahora = DateTime.UtcNow;
+        var fechaIngresoAnterior = IngresoDeOrden(orden);
+        var fechaIngresoNueva = fechaIngresoSolicitada.HasValue
+            ? NormalizarUtc(fechaIngresoSolicitada.Value)
+            : (DateTime?)null;
+
+        if (fechaIngresoNueva.HasValue)
+        {
+            var motivoIngreso = MotivoFechaIngresoInvalida(
+                fechaIngresoNueva.Value,
+                ahora,
+                orden.FechaSalida,
+                orden.FechaCierre);
+            if (motivoIngreso is not null)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(motivoIngreso);
+            }
+
+            // En órdenes activas la fecha de ingreso debe seguir siendo coherente con la entrega estimada.
+            // En órdenes terminales (Entregada/Cancelada) la entrega estimada es histórica/no editable y manda FechaSalida/FechaCierre.
+            var esTerminal = orden.Estado == EstadoOrdenServicio.Entregada || orden.Estado == EstadoOrdenServicio.Cancelada;
+            if (!esTerminal)
+            {
+                var motivoEntrega = MotivoEntregaInvalida(orden.FechaEstimadaEntrega, fechaIngresoNueva.Value);
+                if (motivoEntrega is not null)
+                {
+                    return ServiceResult<OrdenServicioResponse>.Invalid(motivoEntrega);
+                }
+            }
+        }
+
+        var cambiaFechaIngreso = fechaIngresoNueva.HasValue && fechaIngresoNueva.Value != orden.FechaIngreso;
+
+        if (!cambiaNumeroOrden && !cambiaFechaIngreso)
+        {
+            return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden));
+        }
+
+        if (cambiaNumeroOrden) orden.NumeroOrden = numeroOrdenNuevo;
+        if (cambiaFechaIngreso) orden.FechaIngreso = fechaIngresoNueva!.Value;
+        orden.FechaModificacion = DateTime.UtcNow;
+        if (usuarioId.HasValue) orden.ModificadoPorId = usuarioId;
+
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: "IX_OrdenesServicio_NumeroOrden"
+        })
+        {
+            return ServiceResult<OrdenServicioResponse>.Conflict(
+                $"Ya existe otra orden de servicio con el número '{numeroOrdenNuevo}'.");
+        }
+
+        await _auditoriaService.RegistrarEventoAsync(
+            usuarioId,
+            "Actualizar",
+            "OrdenServicio",
+            orden.Id.ToString(),
+            new
+            {
+                OrdenServicioId = orden.Id,
+                EstadoOrden = orden.Estado.ToString(),
+                NumeroOrdenAnterior = cambiaNumeroOrden ? numeroAnterior : null,
+                NumeroOrdenNuevo = cambiaNumeroOrden ? orden.NumeroOrden : null,
+                FechaIngresoAnterior = cambiaFechaIngreso ? (DateTime?)fechaIngresoAnterior : null,
+                FechaIngresoNueva = cambiaFechaIngreso ? (DateTime?)orden.FechaIngreso : null
+            });
 
         return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden));
     }

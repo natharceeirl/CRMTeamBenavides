@@ -67,6 +67,7 @@ export function OrdenDetallePage() {
   // técnico el backend se lo permite solo en sus órdenes, que son las que ve.
   const puedeQuitarItems = sesion.tieneAlgunPermiso([PERMISOS.ordenesEditar, PERMISOS.ordenesAgregarItems])
   const puedeEditarOrden = tienePermiso(PERMISOS.ordenesEditar)
+  const puedeEditarIdentificacion = tienePermiso(PERMISOS.ordenesEditarIdentificacion)
   const puedeAsignar = tienePermiso(PERMISOS.ordenesAsignarTecnico)
   const puedeCobrar = tienePermiso(PERMISOS.ventasCrear)
   // El técnico no ve pagos: la sección es de quien vende o consulta ventas.
@@ -290,6 +291,9 @@ export function OrdenDetallePage() {
           )}
           {puedeEditarOrden && !esEstadoTerminal(datos.estadoId) && (
             <Button onClick={() => setModalEditar(true)}>Editar datos</Button>
+          )}
+          {puedeEditarIdentificacion && esEstadoTerminal(datos.estadoId) && (
+            <Button onClick={() => setModalEditar(true)}>Corregir n.° / ingreso</Button>
           )}
           <Button onClick={() => setModalFotos(true)}>Fotos</Button>
           <Button onClick={() => setModalFormato(true)}>Formato de atención</Button>
@@ -627,7 +631,12 @@ export function OrdenDetallePage() {
         />
       )}
 
-      <ModalEditarOrden abierto={modalEditar} orden={datos} onCerrar={() => setModalEditar(false)} />
+      <ModalEditarOrden
+        abierto={modalEditar}
+        orden={datos}
+        soloIdentificacion={esEstadoTerminal(datos.estadoId)}
+        onCerrar={() => setModalEditar(false)}
+      />
 
       <ModalAsignarTecnico
         abierto={modalTecnico}

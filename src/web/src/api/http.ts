@@ -22,7 +22,7 @@ export class ErrorApi extends Error {
 }
 
 type Opciones = {
-  metodo?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  metodo?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   cuerpo?: unknown
 }
 

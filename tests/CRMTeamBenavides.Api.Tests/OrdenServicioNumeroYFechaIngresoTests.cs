@@ -1,3 +1,4 @@
+using CRMTeamBenavides.Api.Configuration.Autorizacion;
 using CRMTeamBenavides.Api.Features.OrdenesServicio;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Data;
@@ -77,10 +78,11 @@ public class OrdenServicioNumeroYFechaIngresoTests : IDisposable
     }
 
     [Fact]
-    public async Task Si_no_se_envia_numero_usa_respaldo_sin_colisionar_con_numeros_manuales()
+    public async Task Si_se_deja_vacio_o_nulo_al_crear_genera_automatico_sin_colisionar_con_numeros_manuales()
     {
         var (_, vehiculo1) = await SembrarClienteYUnidadAsync("RES-001");
         var (_, vehiculo2) = await SembrarClienteYUnidadAsync("RES-002");
+        var (_, vehiculo3) = await SembrarClienteYUnidadAsync("RES-003");
 
         // Primero ocupamos manualmente OS-000001
         var manual = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CreateAperturaAsync(
@@ -88,21 +90,23 @@ public class OrdenServicioNumeroYFechaIngresoTests : IDisposable
         Assert.True(manual.IsSuccess, manual.Error);
         Assert.Equal("OS-000001", manual.Data!.NumeroOrden);
 
-        // Al crear sin número (compatibilidad con clientes antiguos), no colisiona con OS-000001
-        var automatica = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CreateAperturaAsync(
-            new AperturaOrdenServicioRequest(vehiculo2, null, null)));
-        Assert.True(automatica.IsSuccess, automatica.Error);
-        Assert.Equal("OS-000002", automatica.Data!.NumeroOrden);
+        // Al crear con NumeroOrden null, no colisiona con OS-000001
+        var automaticaNula = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CreateAperturaAsync(
+            new AperturaOrdenServicioRequest(vehiculo2, null, null, NumeroOrden: null)));
+        Assert.True(automaticaNula.IsSuccess, automaticaNula.Error);
+        Assert.Equal("OS-000002", automaticaNula.Data!.NumeroOrden);
+
+        // Al crear con NumeroOrden vacío/espacios, también genera automáticamente el siguiente disponible
+        var automaticaVacia = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CreateAperturaAsync(
+            new AperturaOrdenServicioRequest(vehiculo3, null, null, NumeroOrden: "   ")));
+        Assert.True(automaticaVacia.IsSuccess, automaticaVacia.Error);
+        Assert.Equal("OS-000003", automaticaVacia.Data!.NumeroOrden);
     }
 
     [Fact]
-    public async Task Rechaza_numero_vacio_o_demasiado_largo_al_crear_y_al_editar()
+    public async Task Rechaza_numero_demasiado_largo_al_crear_y_vacio_o_largo_al_editar()
     {
         var (_, vehiculoId) = await SembrarClienteYUnidadAsync("VAL-001");
-
-        var vacio = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CreateAperturaAsync(
-            new AperturaOrdenServicioRequest(vehiculoId, null, null, NumeroOrden: "   ")));
-        Assert.Equal(ServiceResultStatus.ValidationError, vacio.Status);
 
         var largo = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CreateAperturaAsync(
             new AperturaOrdenServicioRequest(vehiculoId, null, null, NumeroOrden: new string('9', 51))));
@@ -112,9 +116,14 @@ public class OrdenServicioNumeroYFechaIngresoTests : IDisposable
             new AperturaOrdenServicioRequest(vehiculoId, null, null, NumeroOrden: "1001")));
         Assert.True(valida.IsSuccess, valida.Error);
 
+        var validaId = valida.Data!.Id;
         var edicionVacia = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().ActualizarAsync(
-            valida.Data!.Id, new ActualizarOrdenServicioRequest(NumeroOrden: "   ")));
+            validaId, new ActualizarOrdenServicioRequest(NumeroOrden: "   ")));
         Assert.Equal(ServiceResultStatus.ValidationError, edicionVacia.Status);
+
+        var edicionLarga = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().ActualizarIdentificacionAsync(
+            validaId, new ActualizarIdentificacionOrdenRequest(NumeroOrden: new string('8', 51))));
+        Assert.Equal(ServiceResultStatus.ValidationError, edicionLarga.Status);
     }
 
     [Fact]
@@ -444,5 +453,194 @@ public class OrdenServicioNumeroYFechaIngresoTests : IDisposable
             ordenLegacyId, new ActualizarOrdenServicioRequest(FechaIngreso: fechaCorregida)));
         Assert.True(corregida.IsSuccess, corregida.Error);
         Assert.Equal(fechaCorregida, corregida.Data!.FechaIngreso);
+    }
+
+    // -------------------------------------------------------------------------
+    // D. Edición acotada en estados terminales (Entregada y Cancelada) y permisos
+    // -------------------------------------------------------------------------
+
+    private async Task<Guid> SembrarOrdenEnEstadoAsync(
+        EstadoOrdenServicio estado,
+        string numeroOrden,
+        DateTime fechaIngreso,
+        DateTime? fechaSalida = null,
+        DateTime? fechaCierre = null,
+        DateTime? fechaEstimadaEntrega = null,
+        string? observaciones = "Obs original")
+    {
+        return await _identity.ConAsync(async sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            var cliente = new Cliente { NombreCompleto = "Cliente Terminal", Activo = true };
+            var unidad = new Vehiculo
+            {
+                Cliente = cliente,
+                Marca = "Yamaha",
+                Modelo = "NMAX",
+                Placa = "TRM-" + Guid.NewGuid().ToString("N")[..4],
+                Activo = true,
+            };
+            var orden = new OrdenServicio
+            {
+                Vehiculo = unidad,
+                Cliente = cliente,
+                NumeroOrden = numeroOrden,
+                Estado = estado,
+                FechaApertura = fechaIngreso,
+                FechaIngreso = fechaIngreso,
+                FechaSalida = fechaSalida,
+                FechaCierre = fechaCierre,
+                FechaEstimadaEntrega = fechaEstimadaEntrega,
+                Observaciones = observaciones,
+                MotivoFalla = "Falla original",
+                Diagnostico = "Diagnóstico original",
+                Activo = true,
+            };
+            ctx.AddRange(cliente, unidad, orden);
+            await ctx.SaveChangesAsync();
+            return orden.Id;
+        });
+    }
+
+    [Theory]
+    [InlineData(EstadoOrdenServicio.Entregada)]
+    [InlineData(EstadoOrdenServicio.Cancelada)]
+    public async Task Permite_editar_numero_y_fecha_de_ingreso_en_orden_entregada_o_cancelada_con_auditoria(
+        EstadoOrdenServicio estadoTerminal)
+    {
+        var ingresoOriginal = new DateTime(2026, 11, 10, 15, 0, 0, DateTimeKind.Utc);
+        var cierre = new DateTime(2026, 11, 12, 22, 0, 0, DateTimeKind.Utc);
+        var salida = estadoTerminal == EstadoOrdenServicio.Entregada ? cierre : (DateTime?)null;
+        var estimadaCongelada = new DateTime(2026, 11, 10, 18, 0, 0, DateTimeKind.Utc);
+        var usuarioId = Guid.NewGuid();
+
+        var ordenId = await SembrarOrdenEnEstadoAsync(
+            estadoTerminal,
+            numeroOrden: $"TRM-{(int)estadoTerminal}-100",
+            fechaIngreso: ingresoOriginal,
+            fechaSalida: salida,
+            fechaCierre: cierre,
+            fechaEstimadaEntrega: estimadaCongelada);
+
+        // Puede corregir número y fecha/hora de ingreso (incluso si supera la entrega estimada congelada, siempre que <= salida/cierre)
+        var nuevoIngreso = new DateTime(2026, 11, 11, 14, 20, 0, DateTimeKind.Utc);
+        var nuevoNumero = $"TRM-{(int)estadoTerminal}-105";
+
+        var resultado = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(
+                ordenId,
+                new ActualizarIdentificacionOrdenRequest(NumeroOrden: nuevoNumero, FechaIngreso: nuevoIngreso),
+                usuarioId: usuarioId));
+
+        Assert.True(resultado.IsSuccess, resultado.Error);
+        Assert.Equal(nuevoNumero, resultado.Data!.NumeroOrden);
+        Assert.Equal(nuevoIngreso, resultado.Data.FechaIngreso);
+        Assert.Equal(estadoTerminal.ToString(), resultado.Data.Estado);
+
+        // Persistencia intacta de los demás campos y registro completo en auditoría (anterior, nuevo, usuario y fecha)
+        var (guardada, logs) = await _identity.ConAsync(async sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            var o = await ctx.OrdenesServicio.AsNoTracking().SingleAsync(x => x.Id == ordenId);
+            var a = await ctx.EventosAuditoria.AsNoTracking()
+                .Where(e => e.Entidad == "OrdenServicio" && e.EntidadId == ordenId.ToString() && e.Accion == "Actualizar")
+                .ToListAsync();
+            return (o, a);
+        });
+
+        Assert.Equal(nuevoNumero, guardada.NumeroOrden);
+        Assert.Equal(nuevoIngreso, guardada.FechaIngreso);
+        Assert.Equal("Obs original", guardada.Observaciones);
+        Assert.Equal("Falla original", guardada.MotivoFalla);
+        Assert.Equal("Diagnóstico original", guardada.Diagnostico);
+        Assert.Equal(usuarioId, guardada.ModificadoPorId);
+
+        var log = Assert.Single(logs);
+        Assert.Equal(usuarioId, log.UsuarioId);
+        Assert.True(log.Fecha > DateTime.UtcNow.AddMinutes(-5));
+        Assert.Contains($"TRM-{(int)estadoTerminal}-100", log.Detalle);
+        Assert.Contains(nuevoNumero, log.Detalle);
+        Assert.Contains("FechaIngresoAnterior", log.Detalle);
+        Assert.Contains("FechaIngresoNueva", log.Detalle);
+        Assert.Contains(estadoTerminal.ToString(), log.Detalle);
+    }
+
+    [Theory]
+    [InlineData(EstadoOrdenServicio.Entregada)]
+    [InlineData(EstadoOrdenServicio.Cancelada)]
+    public async Task Orden_terminal_rechaza_modificar_otros_datos_y_exige_permiso_para_corregir_identificacion(
+        EstadoOrdenServicio estadoTerminal)
+    {
+        var ingresoOriginal = new DateTime(2026, 11, 10, 15, 0, 0, DateTimeKind.Utc);
+        var cierre = new DateTime(2026, 11, 12, 22, 0, 0, DateTimeKind.Utc);
+        var ordenId = await SembrarOrdenEnEstadoAsync(
+            estadoTerminal,
+            numeroOrden: $"BLK-{(int)estadoTerminal}-1",
+            fechaIngreso: ingresoOriginal,
+            fechaSalida: estadoTerminal == EstadoOrdenServicio.Entregada ? cierre : null,
+            fechaCierre: cierre);
+
+        // 1. Intentar cambiar otros datos (Observaciones, MotivoFalla o Diagnóstico) se rechaza incluso con permiso
+        var intentaOtrosDatos = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().ActualizarAsync(
+            ordenId,
+            new ActualizarOrdenServicioRequest(Observaciones: "Intento no autorizado", NumeroOrden: "BLK-NUEVO"),
+            puedeCorregirCerradas: true));
+        Assert.Equal(ServiceResultStatus.ValidationError, intentaOtrosDatos.Status);
+
+        // 2. Intentar cambiar solo NumeroOrden por ActualizarAsync SIN permiso específico devuelve Forbidden
+        var sinPermiso = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().ActualizarAsync(
+            ordenId,
+            new ActualizarOrdenServicioRequest(NumeroOrden: "BLK-NUEVO"),
+            puedeCorregirCerradas: false));
+        Assert.Equal(ServiceResultStatus.Forbidden, sinPermiso.Status);
+
+        // 3. Intentar fecha de ingreso posterior a cierre/salida se rechaza
+        var ingresoDespuesDeCierre = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(
+                ordenId,
+                new ActualizarIdentificacionOrdenRequest(FechaIngreso: cierre.AddHours(2))));
+        Assert.Equal(ServiceResultStatus.ValidationError, ingresoDespuesDeCierre.Status);
+
+        // 4. Ningún dato de la orden fue alterado
+        var guardada = await _identity.ConAsync(sp => sp.GetRequiredService<ApplicationDbContext>()
+            .OrdenesServicio.AsNoTracking().SingleAsync(o => o.Id == ordenId));
+        Assert.Equal($"BLK-{(int)estadoTerminal}-1", guardada.NumeroOrden);
+        Assert.Equal(ingresoOriginal, guardada.FechaIngreso);
+        Assert.Equal("Obs original", guardada.Observaciones);
+        Assert.Equal("Diagnóstico original", guardada.Diagnostico);
+    }
+
+    [Fact]
+    public async Task Rechaza_duplicado_al_editar_numero_en_orden_cerrada()
+    {
+        var fecha = new DateTime(2026, 11, 10, 15, 0, 0, DateTimeKind.Utc);
+        await SembrarOrdenEnEstadoAsync(EstadoOrdenServicio.Abierta, "OS-OCUPADO", fecha);
+        var entregadaId = await SembrarOrdenEnEstadoAsync(
+            EstadoOrdenServicio.Entregada, "OS-ENTREGADA", fecha, fechaSalida: fecha.AddDays(1), fechaCierre: fecha.AddDays(1));
+
+        var conflicto = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(entregadaId, new ActualizarIdentificacionOrdenRequest(NumeroOrden: "os-ocupado")));
+        Assert.Equal(ServiceResultStatus.Conflict, conflicto.Status);
+    }
+
+    [Fact]
+    public async Task Permiso_editar_identificacion_se_siembra_solo_para_Gerencia_y_Recepcion()
+    {
+        await _identity.SembrarRolesAsync();
+
+        var rolesConPermiso = await _identity.ConAsync(sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            return ctx.RolPermisos
+                .Where(rp => rp.Permiso.Codigo == PermisosDefinidos.OrdenesEditarIdentificacion && rp.Rol.Activo)
+                .Select(rp => rp.Rol.Nombre)
+                .ToListAsync();
+        });
+
+        Assert.Contains(RolesDefinidos.GerenciaAdmin, rolesConPermiso);
+        Assert.Contains(RolesDefinidos.Recepcion, rolesConPermiso);
+        Assert.DoesNotContain(RolesDefinidos.Tecnico, rolesConPermiso);
+        Assert.DoesNotContain(RolesDefinidos.Vendedor, rolesConPermiso);
+        Assert.DoesNotContain(RolesDefinidos.Cliente, rolesConPermiso);
     }
 }

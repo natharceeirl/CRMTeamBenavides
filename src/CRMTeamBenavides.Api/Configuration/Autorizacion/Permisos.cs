@@ -28,6 +28,7 @@ public static class PermisosDefinidos
     public const string OrdenesVerAsignadas = "ordenes.ver_asignadas";
     public const string OrdenesCrear = "ordenes.crear";
     public const string OrdenesEditar = "ordenes.editar";
+    public const string OrdenesEditarIdentificacion = "ordenes.editar_identificacion";
     public const string OrdenesDiagnostico = "ordenes.diagnostico";
     public const string OrdenesCambiarEstado = "ordenes.cambiar_estado";
     public const string OrdenesAsignarTecnico = "ordenes.asignar_tecnico";
@@ -101,7 +102,7 @@ public static class PermisosDefinidos
         RolesVer, RolesGestionar,
         ClientesVer, ClientesCrear, ClientesEditar, ClientesEliminar,
         UnidadesVer, UnidadesCrear, UnidadesEditar, UnidadesEliminar,
-        OrdenesVerTodas, OrdenesVerAsignadas, OrdenesCrear, OrdenesEditar, OrdenesDiagnostico,
+        OrdenesVerTodas, OrdenesVerAsignadas, OrdenesCrear, OrdenesEditar, OrdenesEditarIdentificacion, OrdenesDiagnostico,
         OrdenesCambiarEstado, OrdenesAsignarTecnico, OrdenesAprobarGerencia, OrdenesAgregarItems,
         PreciosModificar,
         InventarioVer, InventarioCrear, InventarioEditar, InventarioAjustar, InventarioEliminar,

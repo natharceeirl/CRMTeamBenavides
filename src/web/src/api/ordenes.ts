@@ -7,6 +7,7 @@ import { clavesClientes } from './clientes'
 import { clavesVehiculos } from './vehiculos'
 import type {
   EstadoOrdenServicio,
+  ActualizarIdentificacionOrdenRequest,
   ActualizarOrdenRequest,
   ActualizarDetalleRequest,
   AgregarDetalleRequest,
@@ -529,6 +530,26 @@ export function useActualizarOrden() {
     mutationFn: ({ id, datos }: { id: string; datos: ActualizarOrdenRequest }) =>
       solicitar<OrdenServicioResponse>(`/ordenes-servicio/${id}`, {
         metodo: 'PUT',
+        cuerpo: datos,
+      }),
+    onSuccess: async (_, { id }) => {
+      await Promise.all([
+        consultas.invalidateQueries({ queryKey: clavesOrdenes.todas }),
+        consultas.invalidateQueries({ queryKey: ['formato-atencion', id] }),
+      ])
+    },
+  })
+}
+
+/** PATCH /api/ordenes-servicio/{id}/identificacion: corrección acotada de número de OS y/o fecha de ingreso en cualquier estado. */
+export function useActualizarIdentificacionOrden() {
+  const consultas = useQueryClient()
+
+  return useMutation({
+    meta: { exito: 'Número y fecha de ingreso actualizados' },
+    mutationFn: ({ id, datos }: { id: string; datos: ActualizarIdentificacionOrdenRequest }) =>
+      solicitar<OrdenServicioResponse>(`/ordenes-servicio/${id}/identificacion`, {
+        metodo: 'PATCH',
         cuerpo: datos,
       }),
     onSuccess: async (_, { id }) => {

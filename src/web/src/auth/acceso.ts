@@ -25,6 +25,7 @@ export const PERMISOS = {
   ordenesVerAsignadas: 'ordenes.ver_asignadas',
   ordenesCrear: 'ordenes.crear',
   ordenesEditar: 'ordenes.editar',
+  ordenesEditarIdentificacion: 'ordenes.editar_identificacion',
   ordenesDiagnostico: 'ordenes.diagnostico',
   ordenesCambiarEstado: 'ordenes.cambiar_estado',
   ordenesAsignarTecnico: 'ordenes.asignar_tecnico',

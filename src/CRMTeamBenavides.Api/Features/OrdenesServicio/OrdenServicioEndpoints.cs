@@ -220,12 +220,15 @@ public static class OrdenServicioEndpoints
             Guid id,
             ActualizarOrdenServicioRequest request,
             ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
             IOrdenServicioService service,
             ApplicationDbContext dbContext) =>
         {
             var (soloTecnicoId, _, _) = await ResolverAislamientoAsync(user, dbContext);
             var usuarioId = ObtenerUsuarioId(user);
-            var result = await service.ActualizarAsync(id, request, soloTecnicoId, usuarioId);
+            var puedeCorregirCerradas = (await autorizacion.AuthorizeAsync(
+                user, PermisosDefinidos.OrdenesEditarIdentificacion)).Succeeded;
+            var result = await service.ActualizarAsync(id, request, soloTecnicoId, usuarioId, puedeCorregirCerradas);
             return result.Status switch
             {
                 ServiceResultStatus.Success => Results.Ok(result.Data),
@@ -238,6 +241,29 @@ public static class OrdenServicioEndpoints
         })
         .RequireAuthorization(PermisosDefinidos.OrdenesEditar)
         .WithName("ActualizarOrdenServicio");
+
+        group.MapPatch("/{id:guid}/identificacion", async (
+            Guid id,
+            ActualizarIdentificacionOrdenRequest request,
+            ClaimsPrincipal user,
+            IOrdenServicioService service,
+            ApplicationDbContext dbContext) =>
+        {
+            var (soloTecnicoId, _, _) = await ResolverAislamientoAsync(user, dbContext);
+            var usuarioId = ObtenerUsuarioId(user);
+            var result = await service.ActualizarIdentificacionAsync(id, request, soloTecnicoId, usuarioId);
+            return result.Status switch
+            {
+                ServiceResultStatus.Success => Results.Ok(result.Data),
+                ServiceResultStatus.NotFound => Results.NotFound(),
+                ServiceResultStatus.Forbidden => Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status403Forbidden),
+                ServiceResultStatus.ValidationError => Results.BadRequest(new { error = result.Error }),
+                ServiceResultStatus.Conflict => Results.Conflict(new { error = result.Error }),
+                _ => Results.Problem()
+            };
+        })
+        .RequireAuthorization(PermisosDefinidos.OrdenesEditarIdentificacion)
+        .WithName("ActualizarIdentificacionOrdenServicio");
 
         group.MapPatch("/{id:guid}/reportar-yamaha", async (
             Guid id,

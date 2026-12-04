@@ -37,6 +37,13 @@ public interface IOrdenServicioService
         Guid id,
         ActualizarOrdenServicioRequest request,
         Guid? soloTecnicoId = null,
+        Guid? usuarioId = null,
+        bool puedeCorregirCerradas = false);
+
+    Task<ServiceResult<OrdenServicioResponse>> ActualizarIdentificacionAsync(
+        Guid id,
+        ActualizarIdentificacionOrdenRequest request,
+        Guid? soloTecnicoId = null,
         Guid? usuarioId = null);
 
     Task<ServiceResult<OrdenServicioResponse>> ActualizarReportarYamahaAsync(

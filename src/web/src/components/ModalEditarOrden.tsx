@@ -10,6 +10,7 @@ import {
   fechaIngresoOrden,
   motivoEntregaInvalida,
   motivoIngresoInvalido,
+  useActualizarIdentificacionOrden,
   useActualizarOrden,
   useOrdenes,
 } from '../api/ordenes'
@@ -20,6 +21,8 @@ import { AvisoError } from './AvisoError'
 type Props = {
   abierto: boolean
   orden: OrdenServicioDetalleResponse
+  /** En órdenes Entregadas o Canceladas solo se permite corregir número de OS y fecha/hora de ingreso. */
+  soloIdentificacion?: boolean
   onCerrar: () => void
 }
 
@@ -37,12 +40,14 @@ type Campos = {
 
 /**
  * Datos de recepción y seguimiento de la orden. La API solo cambia lo que se
- * manda: un campo en null queda como estaba. El técnico se asigna aparte, con
- * su propio endpoint.
+ * manda: un campo en null queda como estaba. En modo `soloIdentificacion`
+ * (órdenes entregadas o canceladas) únicamente permite corregir número de OS
+ * y fecha/hora de ingreso mediante el endpoint acotado PATCH /identificacion.
  */
-export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) {
+export function ModalEditarOrden({ abierto, orden, soloIdentificacion = false, onCerrar }: Readonly<Props>) {
   const [formulario] = Form.useForm<Campos>()
   const actualizar = useActualizarOrden()
+  const actualizarIdentificacion = useActualizarIdentificacionOrden()
 
   const enHoras = ordenMidePorHoras(orden)
   const ingreso = dayjs(fechaIngresoOrden(orden))
@@ -52,7 +57,7 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
   // La lectura de esta orden no puede ser menor que la de las órdenes que la
   // unidad tuvo antes. La lectura actual de la unidad no cuenta: pudo
   // registrarse después de esta orden.
-  const ordenesDeLaUnidad = useOrdenes({ vehiculoId: orden.vehiculoId }, abierto)
+  const ordenesDeLaUnidad = useOrdenes({ vehiculoId: orden.vehiculoId }, abierto && !soloIdentificacion)
   const anteriores = (ordenesDeLaUnidad.data ?? []).filter(
     (otra) => otra.id !== orden.id && dayjs(fechaIngresoOrden(otra)).isBefore(ingresoEfectivo),
   )
@@ -60,6 +65,7 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
 
   const cerrar = () => {
     actualizar.reset()
+    actualizarIdentificacion.reset()
     onCerrar()
   }
 
@@ -67,6 +73,22 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
     const numeroRecortado = campos.numeroOrden?.trim() ?? ''
     const cambiaNumero = Boolean(numeroRecortado) && numeroRecortado !== (orden.numeroOrden ?? '')
     const cambiaFechaIngreso = campos.fechaIngreso != null && !campos.fechaIngreso.isSame(ingreso, 'minute')
+
+    if (soloIdentificacion) {
+      if (!cambiaNumero && !cambiaFechaIngreso) {
+        cerrar()
+        return
+      }
+      await actualizarIdentificacion.mutateAsync({
+        id: orden.id,
+        datos: {
+          numeroOrden: cambiaNumero ? numeroRecortado : null,
+          fechaIngreso: cambiaFechaIngreso ? campos.fechaIngreso!.toISOString() : null,
+        },
+      })
+      cerrar()
+      return
+    }
 
     await actualizar.mutateAsync({
       id: orden.id,
@@ -89,17 +111,23 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
 
   return (
     <Modal
-      title="Editar datos de la orden"
+      title={soloIdentificacion ? 'Corregir número y fecha de ingreso' : 'Editar datos de la orden'}
       open={abierto}
       onCancel={cerrar}
       onOk={() => formulario.submit()}
       okText="Guardar"
       cancelText="Cancelar"
-      confirmLoading={actualizar.isPending}
-      width={640}
+      confirmLoading={actualizar.isPending || actualizarIdentificacion.isPending}
+      width={soloIdentificacion ? 520 : 640}
       destroyOnHidden
     >
-      <AvisoError error={actualizar.error} />
+      <AvisoError error={actualizar.error ?? actualizarIdentificacion.error} />
+      {soloIdentificacion && (
+        <p className="texto-secundario" style={{ marginTop: 0, marginBottom: 16 }}>
+          En órdenes entregadas o canceladas solo se permite corregir el número de OS y la fecha y hora de ingreso.
+          El cambio queda registrado en auditoría.
+        </p>
+      )}
       <Form<Campos>
         form={formulario}
         layout="vertical"
@@ -148,61 +176,65 @@ export function ModalEditarOrden({ abierto, orden, onCerrar }: Readonly<Props>) 
               style={{ width: '100%' }}
             />
           </Form.Item>
-          <Form.Item label="Tipo de atención" name="tiposAtencion" rules={[reglaTiposAtencion]}>
-            <Select mode="multiple" options={TIPOS_ATENCION} placeholder="Elige el tipo de atención" />
-          </Form.Item>
-          <Form.Item label="Modalidad" name="modalidadAtencion">
-            <Select options={MODALIDADES_ATENCION} />
-          </Form.Item>
-          <Form.Item label="Tipo de falla" name="tipoFalla">
-            <Select allowClear placeholder="Sin clasificar" options={TIPOS_FALLA} />
-          </Form.Item>
-          <Form.Item
-            label="Entrega estimada"
-            name="fechaEstimadaEntrega"
-            dependencies={['fechaIngreso']}
-            rules={[
-              {
-                validator: async (_, entrega: Dayjs | null | undefined) => {
-                  const motivo = motivoEntregaInvalida(entrega, ingresoEfectivo)
-                  if (motivo) throw new Error(motivo)
-                },
-              },
-            ]}
-          >
-            <DatePicker
-              showTime={{ format: 'HH:mm' }}
-              format="DD/MM/YYYY HH:mm"
-              disabledDate={(dia) => dia.isBefore(ingresoEfectivo, 'day')}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-          <Form.Item
-            label={enHoras ? 'Horas de uso al ingresar' : 'Kilometraje al ingresar'}
-            name="lecturaIngreso"
-            extra={
-              lecturaAnterior == null ? undefined : `Orden anterior: ${textoLectura(lecturaAnterior, enHoras)}`
-            }
-            rules={[
-              {
-                validator: async (_, lectura: number | null | undefined) => {
-                  if (lectura != null && lecturaAnterior != null && lectura < lecturaAnterior) {
-                    throw new Error(
-                      `No puede ser menor que la de la orden anterior (${textoLectura(lecturaAnterior, enHoras)}).`,
-                    )
-                  }
-                },
-              },
-            ]}
-          >
-            <InputNumber min={0} precision={enHoras ? 1 : 0} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item label="Falla o pedido del cliente" name="motivoFalla" className="ancho-completo">
-            <Input.TextArea rows={3} />
-          </Form.Item>
-          <Form.Item label="Observaciones de recepción" name="observaciones" className="ancho-completo">
-            <Input.TextArea rows={2} />
-          </Form.Item>
+          {!soloIdentificacion && (
+            <>
+              <Form.Item label="Tipo de atención" name="tiposAtencion" rules={[reglaTiposAtencion]}>
+                <Select mode="multiple" options={TIPOS_ATENCION} placeholder="Elige el tipo de atención" />
+              </Form.Item>
+              <Form.Item label="Modalidad" name="modalidadAtencion">
+                <Select options={MODALIDADES_ATENCION} />
+              </Form.Item>
+              <Form.Item label="Tipo de falla" name="tipoFalla">
+                <Select allowClear placeholder="Sin clasificar" options={TIPOS_FALLA} />
+              </Form.Item>
+              <Form.Item
+                label="Entrega estimada"
+                name="fechaEstimadaEntrega"
+                dependencies={['fechaIngreso']}
+                rules={[
+                  {
+                    validator: async (_, entrega: Dayjs | null | undefined) => {
+                      const motivo = motivoEntregaInvalida(entrega, ingresoEfectivo)
+                      if (motivo) throw new Error(motivo)
+                    },
+                  },
+                ]}
+              >
+                <DatePicker
+                  showTime={{ format: 'HH:mm' }}
+                  format="DD/MM/YYYY HH:mm"
+                  disabledDate={(dia) => dia.isBefore(ingresoEfectivo, 'day')}
+                  style={{ width: '100%' }}
+                />
+              </Form.Item>
+              <Form.Item
+                label={enHoras ? 'Horas de uso al ingresar' : 'Kilometraje al ingresar'}
+                name="lecturaIngreso"
+                extra={
+                  lecturaAnterior == null ? undefined : `Orden anterior: ${textoLectura(lecturaAnterior, enHoras)}`
+                }
+                rules={[
+                  {
+                    validator: async (_, lectura: number | null | undefined) => {
+                      if (lectura != null && lecturaAnterior != null && lectura < lecturaAnterior) {
+                        throw new Error(
+                          `No puede ser menor que la de la orden anterior (${textoLectura(lecturaAnterior, enHoras)}).`,
+                        )
+                      }
+                    },
+                  },
+                ]}
+              >
+                <InputNumber min={0} precision={enHoras ? 1 : 0} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item label="Falla o pedido del cliente" name="motivoFalla" className="ancho-completo">
+                <Input.TextArea rows={3} />
+              </Form.Item>
+              <Form.Item label="Observaciones de recepción" name="observaciones" className="ancho-completo">
+                <Input.TextArea rows={2} />
+              </Form.Item>
+            </>
+          )}
         </div>
       </Form>
     </Modal>
