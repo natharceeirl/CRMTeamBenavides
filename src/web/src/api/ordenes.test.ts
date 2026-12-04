@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ESTADO,
   TIPOS_ATENCION,
+  compararNumeroOrden,
   etiquetaDe,
   tiposAtencionDe,
   GERENCIA,
@@ -11,7 +12,9 @@ import {
   fechaIngresoOrden,
   motivoBloqueoAprobacion,
   motivoEntregaInvalida,
+  motivoIngresoInvalido,
   nombresEstado,
+  ordenarOrdenes,
   permiteEditarDetalles,
   esperaRespuestaDelCliente,
   etiquetaPresupuesto,
@@ -19,6 +22,7 @@ import {
   respuestasPresupuesto,
   transicionesValidas,
 } from './ordenes'
+import type { OrdenServicioResponse } from './tipos'
 
 /**
  * La web solo puede ofrecer las transiciones que el backend acepta
@@ -189,5 +193,101 @@ describe('tipos de atención', () => {
     ])
     expect(tiposAtencionDe({ tiposAtencionIds: null, tipoAtencionId: 2 })).toEqual([2])
     expect(tiposAtencionDe({ tiposAtencionIds: [], tipoAtencionId: null })).toEqual([])
+  })
+})
+
+const ordenBase = (id: string, numeroOrden: string | null, fechaIngreso: string, fechaEstimadaEntrega?: string | null): OrdenServicioResponse =>
+  ({
+    id,
+    vehiculoId: 'v1',
+    vehiculoPlaca: 'ABC-123',
+    vehiculoMarca: 'Yamaha',
+    vehiculoModelo: 'FZ',
+    clienteId: 'c1',
+    clienteNombre: 'Cliente',
+    tecnicoAsignadoId: null,
+    tecnicoNombre: null,
+    estado: 'Abierta',
+    estadoId: 0,
+    fechaApertura: fechaIngreso,
+    fechaCierre: null,
+    diagnostico: null,
+    observaciones: null,
+    activo: true,
+    numeroOrden,
+    fechaIngreso,
+    fechaEstimadaEntrega: fechaEstimadaEntrega ?? null,
+    subtotalGravado: 0,
+    subtotalExonerado: 0,
+    subtotalInafecto: 0,
+    montoIgv: 0,
+    total: 0,
+    estadoPresupuestoClienteId: 0,
+    estadoPresupuestoCliente: 'Pendiente',
+    estadoAprobacionGerenciaId: 0,
+    estadoAprobacionGerencia: 'NoAplica',
+    totalPagado: 0,
+    saldo: 0,
+    estadoPago: 'Pendiente',
+    subtotalGratuito: 0,
+    reportarAYamaha: false,
+  }) as OrdenServicioResponse
+
+describe('número de orden y ordenamiento natural', () => {
+  it('compara segmentos numéricos por su valor real y no lexicográficamente', () => {
+    expect(compararNumeroOrden('2', '10')).toBeLessThan(0)
+    expect(compararNumeroOrden('10', '100')).toBeLessThan(0)
+    expect(compararNumeroOrden('OS-000002', 'OS-000010')).toBeLessThan(0)
+    expect(compararNumeroOrden('OS-2026-2', 'OS-2026-10')).toBeLessThan(0)
+    expect(compararNumeroOrden('os-15', 'OS-15')).toBeGreaterThan(0) // determinista
+  })
+
+  it('ordena ascendente y descendente manteniendo los sin número siempre al final', () => {
+    const lista = [
+      ordenBase('1', '10', '2026-10-01T15:00:00Z'),
+      ordenBase('2', '2', '2026-10-02T15:00:00Z'),
+      ordenBase('3', null, '2026-10-03T15:00:00Z'),
+      ordenBase('4', 'OS-000010', '2026-10-04T15:00:00Z'),
+      ordenBase('5', 'OS-000002', '2026-10-05T15:00:00Z'),
+      ordenBase('6', '100', '2026-10-06T15:00:00Z'),
+    ]
+
+    expect(ordenarOrdenes(lista, 'numeroOrden', 'asc').map((o) => o.numeroOrden)).toEqual([
+      '2',
+      '10',
+      '100',
+      'OS-000002',
+      'OS-000010',
+      null,
+    ])
+    expect(ordenarOrdenes(lista, 'numeroOrden', 'desc').map((o) => o.numeroOrden)).toEqual([
+      'OS-000010',
+      'OS-000002',
+      '100',
+      '10',
+      '2',
+      null,
+    ])
+  })
+})
+
+describe('validación de fecha y hora de ingreso', () => {
+  it('permite fechas históricas y rechaza fechas futuras o posteriores a salida/cierre', () => {
+    const ahora = dayjs('2026-12-03T15:00:00Z')
+    expect(motivoIngresoInvalido(dayjs('2025-05-10T09:30:00Z'), { ahora })).toBeNull()
+    expect(motivoIngresoInvalido(ahora.add(3, 'minute'), { ahora })).toBeNull()
+    expect(motivoIngresoInvalido(ahora.add(10, 'minute'), { ahora })).toMatch(/no puede ser futura/)
+    expect(
+      motivoIngresoInvalido(dayjs('2026-12-02T16:00:00Z'), {
+        ahora,
+        fechaSalida: '2026-12-02T15:00:00Z',
+      }),
+    ).toMatch(/posterior a la fecha de salida/)
+    expect(
+      motivoIngresoInvalido(dayjs('2026-12-02T16:00:00Z'), {
+        ahora,
+        fechaCierre: '2026-12-02T15:00:00Z',
+      }),
+    ).toMatch(/posterior a la fecha de cierre/)
   })
 })

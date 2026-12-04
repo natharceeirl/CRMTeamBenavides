@@ -79,7 +79,7 @@ export function OrdenesPage() {
       key: 'numeroOrden',
       className: 'num',
       sorter: true,
-      sortDirections: ['ascend', 'descend'],
+      sortDirections: ['descend', 'ascend'],
       sortOrder: ordenColumna('numeroOrden'),
       render: (_, orden) => (
         <Link to={`/ordenes/${orden.id}`} style={{ fontWeight: 600 }}>
@@ -110,7 +110,7 @@ export function OrdenesPage() {
       key: 'fechaIngreso',
       className: 'num',
       sorter: true,
-      sortDirections: ['ascend', 'descend'],
+      sortDirections: ['descend', 'ascend'],
       sortOrder: ordenColumna('fechaIngreso'),
       render: (_, orden) => fechaHoraConAnio(fechaIngresoOrden(orden)),
     },
@@ -120,7 +120,7 @@ export function OrdenesPage() {
       dataIndex: 'fechaEstimadaEntrega',
       className: 'num',
       sorter: true,
-      sortDirections: ['ascend', 'descend'],
+      sortDirections: ['descend', 'ascend'],
       sortOrder: ordenColumna('fechaEstimadaEntrega'),
       render: (fecha: string | null | undefined) => fechaHoraConAnio(fecha),
     },
@@ -128,19 +128,19 @@ export function OrdenesPage() {
 
   const cambiarOrden: TableProps<OrdenServicioResponse>['onChange'] = (_, __, sorter) => {
     const activo = Array.isArray(sorter) ? sorter[0] : sorter
-    if (!activo || !esCampoOrdenable(activo.columnKey)) return
+    if (!activo) return
 
-    if (activo.order === 'ascend') {
-      setOrdenarPor(activo.columnKey)
+    const clave = activo.columnKey ?? activo.column?.key
+    if (activo.order === 'ascend' && esCampoOrdenable(clave)) {
+      setOrdenarPor(clave)
       setDireccion('asc')
-    } else if (activo.order === 'descend') {
-      setOrdenarPor(activo.columnKey)
+    } else if (activo.order === 'descend' && esCampoOrdenable(clave)) {
+      setOrdenarPor(clave)
       setDireccion('desc')
-    } else if (activo.columnKey === ordenarPor) {
-      setDireccion((anterior) => (anterior === 'asc' ? 'desc' : 'asc'))
     } else {
-      setOrdenarPor(activo.columnKey)
-      setDireccion('desc')
+      // Al volver a hacer clic sobre la columna ya activa en su segundo sentido,
+      // alterna al sentido opuesto en lugar de dejar la lista sin orden.
+      setDireccion((anterior) => (anterior === 'asc' ? 'desc' : 'asc'))
     }
   }
 

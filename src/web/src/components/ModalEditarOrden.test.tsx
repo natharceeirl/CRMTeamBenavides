@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import dayjs from 'dayjs'
+import { describe, expect, it, vi } from 'vitest'
+import { apiFalsa, montar } from '../test/pantalla'
+import type { OrdenServicioDetalleResponse } from '../api/tipos'
+import { ModalEditarOrden } from './ModalEditarOrden'
+
+const ordenDetalleBase: OrdenServicioDetalleResponse = {
+  id: 'o1',
+  vehiculoId: 'v1',
+  vehiculoPlaca: 'ABC-123',
+  vehiculoMarca: 'Yamaha',
+  vehiculoModelo: 'FZ 2.0',
+  vehiculoAnio: 2024,
+  vehiculoKilometraje: 5000,
+  vehiculoColor: 'Azul',
+  clienteId: 'c1',
+  clienteNombre: 'Juan Pérez',
+  clienteTelefono: '999999999',
+  clienteDocumentoIdentidad: '12345678',
+  tecnicoAsignadoId: null,
+  tecnicoNombre: null,
+  estado: 'Abierta',
+  estadoId: 0,
+  fechaApertura: '2026-11-20T15:00:00Z',
+  fechaCierre: null,
+  diagnostico: null,
+  observaciones: 'Obs inicial',
+  activo: true,
+  detalles: [],
+  total: 0,
+  numeroOrden: '1040',
+  fechaIngreso: '2026-11-18T14:30:00Z',
+  fechaEstimadaEntrega: null,
+  fechaSalida: null,
+  motivoFalla: 'Falla de arranque',
+  solucion: null,
+  tipoAtencion: 'MantenimientoPreventivo',
+  tipoAtencionId: 0,
+  modalidadAtencion: 'EnTaller',
+  modalidadAtencionId: 0,
+  tipoFalla: null,
+  tipoFallaId: null,
+  kilometrajeIngreso: 5000,
+  horasUsoIngreso: null,
+  lecturaMedidorIngreso: 5000,
+  subtotalGravado: 0,
+  subtotalExonerado: 0,
+  subtotalInafecto: 0,
+  montoIgv: 0,
+  estadoPresupuestoClienteId: 0,
+  estadoPresupuestoCliente: 'Pendiente',
+  fechaRespuestaCliente: null,
+  observacionesPresupuestoCliente: null,
+  estadoAprobacionGerenciaId: 0,
+  estadoAprobacionGerencia: 'NoAplica',
+  fechaAprobacionGerencia: null,
+  usuarioAprobacionGerenciaId: null,
+  usuarioAprobacionGerenciaNombre: null,
+  observacionesAprobacionGerencia: null,
+  tipoUnidad: 'Motocicleta',
+  numeroSerieVIN: null,
+  numeroMotor: null,
+  historial: [],
+  ventaId: null,
+  comprobanteSerieNumero: null,
+  tipoMedidor: 'Km',
+  totalPagado: 0,
+  saldo: 0,
+  estadoPago: 'Pendiente',
+  pagos: [],
+  fechaEnvioPresupuesto: null,
+  tiposAtencionIds: [0],
+  subtotalGratuito: 0,
+  reportarAYamaha: false,
+}
+
+describe('ModalEditarOrden', () => {
+  it('envía el nuevo número de OS y fecha/hora de ingreso al editarlos', async () => {
+    const usuario = userEvent.setup()
+    const { llamadas } = apiFalsa({
+      'GET /ordenes-servicio': () => [],
+      'PUT /ordenes-servicio/o1': () => ({ ...ordenDetalleBase, numeroOrden: '1045-B' }),
+    })
+
+    montar(<ModalEditarOrden abierto orden={ordenDetalleBase} onCerrar={vi.fn()} />)
+
+    const campoNumero = screen.getByLabelText('Número de orden (OS)') as HTMLInputElement
+    expect(campoNumero.value).toBe('1040')
+    await usuario.clear(campoNumero)
+    await usuario.type(campoNumero, '1045-B')
+
+    const campoIngreso = screen.getByLabelText('Fecha y hora de ingreso') as HTMLInputElement
+    const nuevaFechaTexto = '10/11/2026 08:15'
+    await usuario.clear(campoIngreso)
+    await usuario.type(campoIngreso, `${nuevaFechaTexto}{Enter}`)
+
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await vi.waitFor(() => expect(llamadas.some((l) => l.metodo === 'PUT' && l.ruta === '/ordenes-servicio/o1')).toBe(true))
+    const cuerpo = JSON.parse(String(llamadas.find((l) => l.metodo === 'PUT')?.cuerpo))
+    expect(cuerpo.numeroOrden).toBe('1045-B')
+    const esperadoIso = dayjs('2026-11-10 08:15').toISOString()
+    expect(cuerpo.fechaIngreso).toBe(esperadoIso)
+  }, 15_000)
+
+  it('al editar solo observaciones no sobrescribe número ni fecha de ingreso', async () => {
+    const usuario = userEvent.setup()
+    const { llamadas } = apiFalsa({
+      'GET /ordenes-servicio': () => [],
+      'PUT /ordenes-servicio/o1': () => ordenDetalleBase,
+    })
+
+    montar(<ModalEditarOrden abierto orden={ordenDetalleBase} onCerrar={vi.fn()} />)
+
+    const campoObs = screen.getByLabelText('Observaciones de recepción')
+    await usuario.clear(campoObs)
+    await usuario.type(campoObs, 'Solo cambié observaciones')
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await vi.waitFor(() => expect(llamadas.some((l) => l.metodo === 'PUT' && l.ruta === '/ordenes-servicio/o1')).toBe(true))
+    const cuerpo = JSON.parse(String(llamadas.find((l) => l.metodo === 'PUT')?.cuerpo))
+    expect(cuerpo.numeroOrden).toBeNull()
+    expect(cuerpo.fechaIngreso).toBeNull()
+    expect(cuerpo.observaciones).toBe('Solo cambié observaciones')
+  })
+})
