@@ -48,8 +48,8 @@ public interface ISunatProvider
     bool ConsultaCdrDisponible { get; }
 
     /// <summary>
-    /// <c>getStatusCdr</c>: el CDR de un comprobante ya registrado, para el que respondió 1033 sin
-    /// devolverlo. <paramref name="codigoTipo"/> es el del catálogo 01.
+    /// <c>getStatusCdr</c>: consulta por serie y número para conciliar un envío sin respuesta.
+    /// <paramref name="codigoTipo"/> es el del catálogo 01.
     /// </summary>
     Task<RespuestaSunat> ConsultarCdrAsync(string ruc, string codigoTipo, string serie, int numero, CancellationToken ct = default);
 }
@@ -61,7 +61,7 @@ public enum ResultadoSunat
     Rechazado,
     /// <summary>Ticket todavía en proceso: se consulta de nuevo más tarde.</summary>
     EnProceso,
-    /// <summary>SUNAT no procesó el envío (0100–1999): no quema el número; se corrige o reintenta.</summary>
+    /// <summary>Respuesta que requiere corrección, reintento o conciliación antes de cerrar el envío.</summary>
     Excepcion
 }
 
@@ -69,12 +69,27 @@ public enum ResultadoSunat
 public static class InterpretacionRespuestaSunat
 {
     /// <summary>
-    /// «El comprobante fue registrado previamente»: SUNAT es idempotente por (RUC, tipo,
-    /// serie, número), así que un reintento que recibe 1033 ya estaba aceptado.
+    /// «El comprobante fue registrado previamente con otros datos»: posible colisión de serie
+    /// y número. Requiere conciliación manual y no acredita la aceptación del envío actual.
     /// </summary>
     public const string CodigoYaRegistrado = "1033";
 
     public const string CodigoTicketEnProceso = "98";
+
+    public static bool EsYaRegistrado(RespuestaSunat respuesta) => respuesta.Codigo == CodigoYaRegistrado;
+
+    public static string MensajeConciliacionYaRegistrado(string? serie, string? numero, string? descripcion = null)
+    {
+        var mensaje = $"SUNAT respondió {CodigoYaRegistrado} para {serie}-{numero}. " +
+            "Puede ser una colisión de serie y número con un comprobante previo en SUNAT. " +
+            "El CRM no marcó el envío como aceptado ni declaró la venta. Concílialo a mano en SUNAT antes de reemitir.";
+        if (!string.IsNullOrWhiteSpace(descripcion))
+        {
+            mensaje += $" SUNAT: {descripcion}";
+        }
+
+        return mensaje.Length <= 1000 ? mensaje : mensaje[..1000];
+    }
 
     public static ResultadoSunat Interpretar(RespuestaSunat respuesta)
     {
@@ -83,10 +98,14 @@ public static class InterpretacionRespuestaSunat
             return ResultadoSunat.Excepcion;
         }
 
+        if ((codigo is 0 or >= 4000) && (respuesta.CdrZip is null || LectorCdr.Leer(respuesta.CdrZip) is null))
+        {
+            return ResultadoSunat.Excepcion;
+        }
+
         return codigo switch
         {
             0 => respuesta.Observaciones.Count > 0 ? ResultadoSunat.AceptadoConObservaciones : ResultadoSunat.Aceptado,
-            1033 => ResultadoSunat.Aceptado,
             98 => ResultadoSunat.EnProceso,
             >= 4000 => ResultadoSunat.AceptadoConObservaciones,
             >= 2000 => ResultadoSunat.Rechazado,

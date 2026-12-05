@@ -323,18 +323,31 @@ public class FacturacionElectronicaTests
     }
 
     [Theory]
-    [InlineData("0", false, ResultadoSunat.Aceptado)]
-    [InlineData("0", true, ResultadoSunat.AceptadoConObservaciones)]
-    [InlineData("1033", false, ResultadoSunat.Aceptado)]
-    [InlineData("2335", false, ResultadoSunat.Rechazado)]
-    [InlineData("4252", false, ResultadoSunat.AceptadoConObservaciones)]
-    [InlineData("0109", false, ResultadoSunat.Excepcion)]
-    [InlineData("98", false, ResultadoSunat.EnProceso)]
-    [InlineData("CDR", false, ResultadoSunat.Excepcion)]
-    public void Interpretacion_DeLosCodigosDeSunat(string codigo, bool conObservaciones, ResultadoSunat esperado)
+    [InlineData("0", ResultadoSunat.Excepcion)]
+    [InlineData("1033", ResultadoSunat.Excepcion)]
+    [InlineData("2335", ResultadoSunat.Rechazado)]
+    [InlineData("4252", ResultadoSunat.Excepcion)]
+    [InlineData("0109", ResultadoSunat.Excepcion)]
+    [InlineData("98", ResultadoSunat.EnProceso)]
+    [InlineData("CDR", ResultadoSunat.Excepcion)]
+    public void Interpretacion_DeLosCodigosDeSunatSinCdr(string codigo, ResultadoSunat esperado)
     {
-        var respuesta = new RespuestaSunat(codigo, "x", null, conObservaciones ? ["4252 - obs"] : []);
+        var respuesta = RespuestaSunat.Excepcion(codigo, "Descripción de prueba");
         Assert.Equal(esperado, InterpretacionRespuestaSunat.Interpretar(respuesta));
+    }
+
+    [Theory]
+    [InlineData("0", ResultadoSunat.Aceptado)]
+    [InlineData("4252", ResultadoSunat.AceptadoConObservaciones)]
+    public void Interpretacion_DeLosCodigosDeAceptacion_ExigeCdrLegible(string codigo, ResultadoSunat esperado)
+    {
+        var valido = RespuestaSunat.DesdeCdr(SunatSoapTests.CdrZip(codigo));
+        var zipCorrupto = valido with { CdrZip = [1, 2, 3] };
+        var xmlIlegible = valido with { CdrZip = PaqueteSunat.Comprimir("R-x", Encoding.UTF8.GetBytes("<xml-invalido>")) };
+
+        Assert.Equal(esperado, InterpretacionRespuestaSunat.Interpretar(valido));
+        Assert.Equal(ResultadoSunat.Excepcion, InterpretacionRespuestaSunat.Interpretar(zipCorrupto));
+        Assert.Equal(ResultadoSunat.Excepcion, InterpretacionRespuestaSunat.Interpretar(xmlIlegible));
     }
 
     // --- SUNAT simulado ---
@@ -354,7 +367,8 @@ public class FacturacionElectronicaTests
         Assert.Equal(ResultadoSunat.Aceptado, InterpretacionRespuestaSunat.Interpretar(primera));
 
         Assert.Equal(InterpretacionRespuestaSunat.CodigoYaRegistrado, segunda.Codigo);
-        Assert.Equal(ResultadoSunat.Aceptado, InterpretacionRespuestaSunat.Interpretar(segunda));
+        Assert.Null(segunda.CdrZip);
+        Assert.Equal(ResultadoSunat.Excepcion, InterpretacionRespuestaSunat.Interpretar(segunda));
     }
 
     [Fact]

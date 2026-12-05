@@ -45,9 +45,9 @@ Un proceso de fondo (sin Hangfire) revisa la cola cada 10 segundos (`Facturacion
 | `EnviarFactura` | `sendBill`; guarda el CDR y, si es aceptada, declara la venta |
 | `EnviarResumenBoletas` | `sendSummary`; guarda el ticket |
 | `ConsultarTicket` | `getStatus`; con 98 («en proceso») vuelve a consultar al minuto, hasta 60 veces |
-| `ConsultarCdr` | `getStatusCdr` (solo producción): el CDR de una factura que respondió 1033 |
+| `ConsultarCdr` | `getStatusCdr` (solo producción): consulta por serie y número para conciliar una factura que agotó los intentos sin respuesta concluyente |
 
-Si un trabajo falla (sin respuesta, timeout, error 0100–1999 o HTTP 401 de SUNAT), se reintenta a los 1, 2, 4, 8, 16 y 32 minutos, hasta 8 intentos (`Facturacion:MaxIntentosEnvio`), alrededor de hora y media en total. Después queda **Fallido** y Gerencia recibe un aviso en la campanita. Reintentar es seguro porque SUNAT no registra dos veces el mismo comprobante (1033).
+Si un trabajo falla (sin respuesta, timeout, error 0100–1999 salvo 1033 o HTTP 401 de SUNAT), se reintenta a los 1, 2, 4, 8, 16 y 32 minutos, hasta 8 intentos (`Facturacion:MaxIntentosEnvio`), alrededor de hora y media en total. Después queda **Fallido** y Gerencia recibe un aviso en la campanita. Si SUNAT responde 1033, el envío queda **Fallido** de inmediato y Gerencia recibe un aviso para conciliar la posible colisión de serie y número.
 
 ### Resumen Diario
 
@@ -179,6 +179,6 @@ El XML firmado y el CDR quedan en `/datos/comprobantes/{RUC}/{año}/{mes}/`, con
 - Factura: el cliente tiene que tener RUC. Boleta de más de S/ 700: el cliente tiene que tener documento.
 - La serie tiene 4 caracteres y empieza con F (factura) o B (boleta). El total tiene que cuadrar con las líneas.
 - Rechazado no quema el número: se corrige y se vuelve a firmar con el mismo serie-número.
-- Código 1033 («registrado previamente») cuenta como aceptado, así que reintentar es seguro.
+- El código 1033 («registrado previamente con otros datos») requiere conciliación manual en SUNAT por una posible colisión de serie y número. El comprobante conserva su estado y la venta queda sin declarar por este envío.
 - Al ser aceptado, la venta queda marcada como declarada (`Venta.Declarada`).
 - Si el XML cambió en disco desde que se firmó, no se envía.

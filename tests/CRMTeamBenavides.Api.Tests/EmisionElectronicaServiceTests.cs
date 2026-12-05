@@ -127,12 +127,13 @@ public class EmisionElectronicaServiceTests : IDisposable
     private readonly SunatProviderMock _sunat = new();
 
     private EmisionElectronicaService Servicio(
-        ISunatProvider? sunat = null, string modo = FacturacionSettings.ModoMock, byte[]? pfx = null) => new(
+        ISunatProvider? sunat = null, string modo = FacturacionSettings.ModoMock, byte[]? pfx = null,
+        IAuditoriaService? auditoria = null) => new(
         _context,
         new AlmacenamientoComprobantesLocal(_carpeta),
         new CertificadoFijo(pfx ?? Pfx),
         sunat ?? _sunat,
-        new SinAuditoria(),
+        auditoria ?? new SinAuditoria(),
         Options.Create(new FacturacionSettings { Modo = modo }),
         NullLogger<EmisionElectronicaService>.Instance);
 
@@ -200,8 +201,10 @@ public class EmisionElectronicaServiceTests : IDisposable
 
         Assert.False(resultado.IsSuccess);
         Assert.Contains("reintentar", resultado.Error);
+        Assert.Contains("1033", resultado.Error);
+        Assert.Contains("conciliación manual", resultado.Error);
         Assert.Equal(EstadoSunat.Firmado, comprobante.EstadoSunat);
-        Assert.NotNull(comprobante.SunatDescripcionRespuesta);
+        Assert.Equal(resultado.Error, comprobante.SunatDescripcionRespuesta);
     }
 
     // --- SUNAT Beta de verdad: solo con SUNAT_BETA=1 (sale a internet con el RUC de Team Benavides) ---
@@ -401,26 +404,51 @@ public class EmisionElectronicaServiceTests : IDisposable
         Assert.False((await servicio.GenerarYFirmarAsync(comprobante.Id)).IsSuccess);
     }
 
-    [Fact]
-    public async Task Enviar_ReintentoQueRecibe1033_QuedaAceptado()
+    [Theory]
+    [InlineData(EstadoSunat.Firmado)]
+    [InlineData(EstadoSunat.EnColaEnvio)]
+    public async Task Enviar_ReintentoQueRecibe1033_ConservaElEstadoYPideConciliacion(EstadoSunat estadoPrevio)
     {
         await AgregarEmisorAsync();
         var comprobante = await AgregarComprobanteAsync(TipoComprobante.Factura, "F001", ClienteRuc());
-        var servicio = Servicio();
-        await servicio.GenerarYFirmarAsync(comprobante.Id);
-        await servicio.EnviarComprobanteAsync(comprobante.Id);
+        var servicio = Servicio(auditoria: new AuditoriaService(_context));
+        var firma = await servicio.GenerarYFirmarAsync(comprobante.Id);
+        Assert.True(firma.IsSuccess, firma.Error);
 
-        // SUNAT lo aceptó pero la base no alcanzó a guardarlo: el reintento recibe 1033.
-        comprobante.EstadoSunat = EstadoSunat.Firmado;
-        comprobante.Venta.Declarada = false;
+        // Registra la numeración en SUNAT sin pasar por el servicio de emisión del CRM.
+        var nombre = firma.Data!.NombreArchivo;
+        var xml = await File.ReadAllBytesAsync(Path.Combine(_carpeta, comprobante.XmlRutaRelativa!));
+        var previo = await _sunat.EnviarComprobanteAsync($"{nombre}.zip", PaqueteSunat.Comprimir(nombre, xml));
+        Assert.Equal("0", previo.Codigo);
+        comprobante.EstadoSunat = estadoPrevio;
         await _context.SaveChangesAsync();
 
-        var reintento = await servicio.EnviarComprobanteAsync(comprobante.Id);
+        var reintento = await servicio.EmitirAsync(comprobante.Id);
 
-        Assert.True(reintento.IsSuccess, reintento.Error);
-        Assert.Equal(EstadoSunat.Aceptado, comprobante.EstadoSunat);
-        Assert.Equal(InterpretacionRespuestaSunat.CodigoYaRegistrado, comprobante.SunatCodigoRespuesta);
-        Assert.True(comprobante.Venta.Declarada);
+        _context.ChangeTracker.Clear();
+        var guardado = await _context.Comprobantes.Include(c => c.Venta).SingleAsync();
+        Assert.Equal(ServiceResultStatus.ValidationError, reintento.Status);
+        Assert.Equal(estadoPrevio, guardado.EstadoSunat);
+        Assert.NotNull(guardado.Venta);
+        Assert.False(guardado.Venta.Declarada);
+        Assert.Null(guardado.CdrRutaRelativa);
+        Assert.Null(guardado.CdrHashSha256);
+        Assert.Empty(Directory.EnumerateFiles(_carpeta, "*.zip", SearchOption.AllDirectories));
+        Assert.Equal("1033", guardado.SunatCodigoRespuesta);
+        Assert.Equal(guardado.SunatDescripcionRespuesta, reintento.Error);
+        Assert.Contains("1033", reintento.Error);
+        Assert.Contains($"{guardado.Serie}-{guardado.Numero}", reintento.Error);
+        Assert.Contains("colisión de serie y número", reintento.Error);
+        Assert.Contains("registrado previamente con otros datos", reintento.Error);
+        var envio = await _context.EventosAuditoria.SingleAsync(e => e.Detalle!.Contains("EnviarComprobanteSunat"));
+        Assert.Equal(guardado.Id.ToString(), envio.EntidadId);
+        Assert.Contains("\"Codigo\":\"1033\"", envio.Detalle);
+
+        var servicioSinRespuesta = Servicio(new ProveedorQueFalla(new TaskCanceledException("timeout")));
+        var sinRespuesta = await servicioSinRespuesta.EnviarComprobanteAsync(guardado.Id);
+        Assert.Equal(ServiceResultStatus.ValidationError, sinRespuesta.Status);
+        Assert.Contains("No hubo respuesta", sinRespuesta.Error);
+        Assert.Equal(reintento.Error, guardado.SunatDescripcionRespuesta);
     }
 
     [Fact]

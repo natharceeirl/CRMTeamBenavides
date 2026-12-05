@@ -35,7 +35,7 @@ public class ResumenDiarioYColaTests : IDisposable
     }
 
     /// <summary>El simulado, con respuestas guionadas para el envío de facturas y los tickets.</summary>
-    private sealed class ProveedorGuionado(SunatProviderMock mock) : ISunatProvider
+    private sealed class ProveedorGuionado(SunatProviderMock mock, ISunatProvider? consultasTicket = null) : ISunatProvider
     {
         public Func<string, byte[], Task<RespuestaSunat>>? AlEnviar { get; set; }
         public Queue<RespuestaSunat> RespuestasTicket { get; } = new();
@@ -49,7 +49,7 @@ public class ResumenDiarioYColaTests : IDisposable
             mock.EnviarResumenAsync(nombreZip, zip, ct);
 
         public Task<RespuestaSunat> ConsultarTicketAsync(string ticket, CancellationToken ct = default) =>
-            RespuestasTicket.Count > 0 ? Task.FromResult(RespuestasTicket.Dequeue()) : mock.ConsultarTicketAsync(ticket, ct);
+            RespuestasTicket.Count > 0 ? Task.FromResult(RespuestasTicket.Dequeue()) : (consultasTicket ?? mock).ConsultarTicketAsync(ticket, ct);
 
         public Task<RespuestaSunat> ConsultarCdrAsync(string ruc, string codigoTipo, string serie, int numero, CancellationToken ct = default) =>
             mock.ConsultarCdrAsync(ruc, codigoTipo, serie, numero, ct);
@@ -409,36 +409,63 @@ public class ResumenDiarioYColaTests : IDisposable
         Assert.Contains("rechazada", (await _context.Notificaciones.SingleAsync()).Titulo);
     }
 
-    [Fact]
-    public async Task Cola_1033SinCdr_RecuperaElCdrConGetStatusCdr()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cola_1033_FallaAlPrimerIntentoYAvisaParaConciliar(bool respuestaYaGuardada)
     {
         await AgregarEmisorAsync();
+        var gerencia = await AgregarGerenciaAsync();
         var venta = await AgregarVentaAsync(ClienteRuc());
         await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
-        await Cola().ProcesarLoteAsync();
-
-        // SUNAT lo aceptó pero se perdió la respuesta: el reintento recibe 1033 y no trae CDR.
         var comprobante = await _context.Comprobantes.SingleAsync();
-        comprobante.EstadoSunat = EstadoSunat.EnColaEnvio;
-        comprobante.CdrRutaRelativa = null;
-        await Cola().EncolarFacturaAsync(comprobante.Id);
-        await _context.SaveChangesAsync();
+
+        // SUNAT ya tiene esta numeración. El CRM todavía no ha enviado el comprobante.
+        var nombre = Path.GetFileNameWithoutExtension(comprobante.XmlRutaRelativa!);
+        var xml = (await Almacenamiento.LeerAsync(comprobante.XmlRutaRelativa!))!;
+        var previo = await _sunat.EnviarComprobanteAsync($"{nombre}.zip", PaqueteSunat.Comprimir(nombre, xml));
+        Assert.Equal("0", previo.Codigo);
+        if (respuestaYaGuardada)
+        {
+            // Simula que se guardó el 1033 antes de que la cola pudiera cerrar el trabajo.
+            await Emision().EnviarComprobanteAsync(comprobante.Id);
+            Assert.Equal("1033", comprobante.SunatCodigoRespuesta);
+            _sunat = new ProveedorGuionado(new SunatProviderMock())
+            {
+                AlEnviar = (_, _) => Task.FromResult(RespuestaSunat.Excepcion("HTTP503", "Servicio no disponible."))
+            };
+        }
 
         await Cola().ProcesarLoteAsync();
-        Assert.Equal(EstadoSunat.Aceptado, comprobante.EstadoSunat);
-        Assert.Equal(InterpretacionRespuestaSunat.CodigoYaRegistrado, comprobante.SunatCodigoRespuesta);
+        await _context.Entry(comprobante).ReloadAsync();
+        var trabajo = await _context.OutboxComprobantes.SingleAsync();
+        Assert.Equal(OperacionSunat.EnviarFactura, trabajo.Operacion);
+        Assert.Equal(EstadoOutboxComprobante.Fallido, trabajo.Estado);
+        Assert.Equal(1, trabajo.Intentos);
+        Assert.Null(trabajo.ProximoIntentoUtc);
+        Assert.Equal(EstadoSunat.EnColaEnvio, comprobante.EstadoSunat);
+        Assert.Equal("1033", comprobante.SunatCodigoRespuesta);
+        Assert.Contains("1033", comprobante.SunatDescripcionRespuesta);
+        Assert.Contains("colisión de serie y número", comprobante.SunatDescripcionRespuesta);
+        Assert.False((await _context.Ventas.AsNoTracking().SingleAsync()).Declarada);
         Assert.Null(comprobante.CdrRutaRelativa);
-        Assert.Contains(_context.OutboxComprobantes, o => o.Operacion == OperacionSunat.ConsultarCdr);
+        Assert.Null(comprobante.CdrHashSha256);
+        Assert.Empty(Directory.EnumerateFiles(_carpeta, "*.zip", SearchOption.AllDirectories));
 
-        await Cola().ProcesarLoteAsync();
-        Assert.NotNull(comprobante.CdrRutaRelativa);
+        var aviso = await _context.Notificaciones.SingleAsync();
+        Assert.Equal(gerencia, aviso.UsuarioId);
+        Assert.Equal($"Factura {comprobante.Serie}-{comprobante.Numero}: conciliar con SUNAT (1033)", aviso.Titulo);
+        Assert.Equal(comprobante.SunatDescripcionRespuesta, aviso.Mensaje);
+        Assert.Equal($"sunat:1033:{comprobante.Id}", aviso.ClaveAgrupacion);
+        Assert.Equal(0, await Cola().ProcesarLoteAsync());
     }
 
     [Fact]
-    public async Task Cola_RespuestaPerdida_AntesDeDarlaPorPerdidaPreguntaSiSunatLaTiene()
+    public async Task Cola_RespuestaPerdida_ConsultaElCdrYPideConciliacionSinAplicarlo()
     {
         _settings.MaxIntentosEnvio = 1;
         await AgregarEmisorAsync();
+        var gerencia = await AgregarGerenciaAsync();
         var venta = await AgregarVentaAsync(ClienteRuc());
         await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Factura"));
 
@@ -455,14 +482,27 @@ public class ResumenDiarioYColaTests : IDisposable
 
         await Cola().ProcesarLoteAsync();
         Assert.Contains(_context.OutboxComprobantes, o => o.Operacion == OperacionSunat.EnviarFactura && o.Estado == EstadoOutboxComprobante.Fallido);
-        Assert.Contains(_context.OutboxComprobantes, o => o.Operacion == OperacionSunat.ConsultarCdr && o.Estado == EstadoOutboxComprobante.Pendiente);
+        var consulta = await _context.OutboxComprobantes.SingleAsync(o => o.Operacion == OperacionSunat.ConsultarCdr);
+        Assert.Equal(EstadoOutboxComprobante.Pendiente, consulta.Estado);
 
         await Cola().ProcesarLoteAsync();
 
-        var factura = await _context.Comprobantes.Include(c => c.Venta).SingleAsync();
-        Assert.Equal(EstadoSunat.Aceptado, factura.EstadoSunat);
-        Assert.NotNull(factura.CdrRutaRelativa);
-        Assert.True(factura.Venta.Declarada);
+        var factura = await _context.Comprobantes.AsNoTracking().Include(c => c.Venta).SingleAsync();
+        Assert.Equal(EstadoOutboxComprobante.Enviado, consulta.Estado);
+        Assert.Equal(EstadoSunat.EnColaEnvio, factura.EstadoSunat);
+        Assert.Null(factura.CdrRutaRelativa);
+        Assert.Null(factura.CdrHashSha256);
+        Assert.Null(factura.SunatCodigoRespuesta);
+        Assert.NotNull(factura.Venta);
+        Assert.False(factura.Venta.Declarada);
+        Assert.Empty(Directory.EnumerateFiles(_carpeta, "*.zip", SearchOption.AllDirectories));
+        Assert.Contains($"{factura.Serie}-{factura.Numero} (código 0)", factura.SunatDescripcionRespuesta);
+        Assert.Contains("uno anterior con la misma serie y número", factura.SunatDescripcionRespuesta);
+        Assert.Contains("Concílialo a mano en SUNAT", factura.SunatDescripcionRespuesta);
+        var aviso = await _context.Notificaciones.SingleAsync(n => n.ClaveAgrupacion == $"sunat:conciliar-cdr:{factura.Id}");
+        Assert.Equal(gerencia, aviso.UsuarioId);
+        Assert.Contains("conciliar CDR con SUNAT", aviso.Titulo);
+        Assert.Equal(factura.SunatDescripcionRespuesta, aviso.Mensaje);
     }
 
     [Fact]
@@ -528,7 +568,10 @@ public class ResumenDiarioYColaTests : IDisposable
         await Cola().ProcesarLoteAsync();
 
         Assert.Equal(EstadoSunat.Aceptado, resumen.Estado);
-        Assert.NotNull(resumen.CdrRutaRelativa);
+        Assert.Equal("0", resumen.SunatCodigoRespuesta);
+        var rutaCdr = Assert.IsType<string>(resumen.CdrRutaRelativa);
+        var cdr = await File.ReadAllBytesAsync(Path.Combine(_carpeta, rutaCdr));
+        Assert.Equal(AlmacenamientoComprobantesLocal.Sha256(cdr), resumen.CdrHashSha256);
         var boletas = await _context.Comprobantes.Include(c => c.Venta).ToListAsync();
         Assert.All(boletas, b =>
         {
@@ -536,6 +579,85 @@ public class ResumenDiarioYColaTests : IDisposable
             Assert.Equal(resumen.CdrRutaRelativa, b.CdrRutaRelativa);
             Assert.True(b.Venta.Declarada);
         });
+    }
+
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(false, "")]
+    [InlineData(false, "AQID")]
+    [InlineData(true, null)]
+    [InlineData(true, "")]
+    [InlineData(true, "AQID")]
+    public async Task Ticket_CodigoCeroSinCdrLegible_DejaPendienteElResumenOLaBaja(bool esBaja, string? contenido)
+    {
+        await AgregarEmisorAsync();
+        _sunat = new ProveedorGuionado(new SunatProviderMock(), SunatSoapTests.ProveedorConEstadoDeTicket("0", contenido));
+        var venta = await AgregarVentaAsync(esBaja ? ClienteRuc() : ClienteDni());
+        var registro = await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest(esBaja ? "Factura" : "Boleta"));
+        Assert.True(registro.IsSuccess, registro.Error);
+        if (esBaja)
+        {
+            await Cola().ProcesarLoteAsync();
+            var baja = await Bajas().DarDeBajaAsync(registro.Data!.Id, "ERROR EN LA OPERACION");
+            Assert.True(baja.IsSuccess, baja.Error);
+        }
+        else
+        {
+            Assert.Single(await Resumenes().ArmarPendientesAsync());
+        }
+
+        await Cola().ProcesarLoteAsync();
+        var anterior = await _context.Comprobantes.AsNoTracking().Include(c => c.Venta).SingleAsync();
+        Assert.Equal(EstadoSunat.TicketPendiente, anterior.EstadoSunat);
+        Assert.NotNull(anterior.Venta);
+        Assert.Equal(esBaja, anterior.Venta.Declarada);
+
+        await AdelantarTicketAsync();
+        await Cola().ProcesarLoteAsync();
+
+        var guardado = await _context.Comprobantes.AsNoTracking().Include(c => c.Venta).SingleAsync();
+        var resumen = await _context.ResumenesDiarios.AsNoTracking().SingleAsync();
+        Assert.Equal(esBaja ? TipoLoteResumen.ComunicacionBaja : TipoLoteResumen.ResumenBoletas, resumen.Tipo);
+        Assert.Equal(EstadoSunat.TicketPendiente, resumen.Estado);
+        Assert.Null(resumen.CdrRutaRelativa);
+        Assert.Null(resumen.CdrHashSha256);
+        Assert.Equal(anterior.EstadoSunat, guardado.EstadoSunat);
+        Assert.Equal(anterior.Estado, guardado.Estado);
+        Assert.NotEqual("Anulado", guardado.Estado);
+        Assert.NotNull(guardado.Venta);
+        Assert.Equal(anterior.Venta.Declarada, guardado.Venta.Declarada);
+        Assert.Equal(anterior.CdrRutaRelativa, guardado.CdrRutaRelativa);
+        Assert.Equal(anterior.CdrHashSha256, guardado.CdrHashSha256);
+        var ticket = await _context.OutboxComprobantes.SingleAsync(o => o.Operacion == OperacionSunat.ConsultarTicket);
+        Assert.Equal(EstadoOutboxComprobante.Pendiente, ticket.Estado);
+        Assert.True(ticket.ProximoIntentoUtc > DateTime.UtcNow);
+        Assert.Contains("CDR", ticket.UltimoError);
+    }
+
+    [Fact]
+    public async Task Resumen_ConCdrValidoPeroSinRutaParaGuardarlo_SeVuelveAConsultar()
+    {
+        await AgregarEmisorAsync();
+        var venta = await AgregarVentaAsync(ClienteDni());
+        await Ventas().RegistrarComprobanteAsync(venta.Id, new RegistrarComprobanteRequest("Boleta"));
+        var resumen = Assert.Single(await Resumenes().ArmarPendientesAsync());
+        await Cola().ProcesarLoteAsync();
+        resumen.XmlRutaRelativa = null;
+        await AdelantarTicketAsync();
+
+        await Cola().ProcesarLoteAsync();
+
+        var guardado = await _context.ResumenesDiarios.AsNoTracking().SingleAsync();
+        Assert.Equal(EstadoSunat.TicketPendiente, guardado.Estado);
+        Assert.Null(guardado.CdrRutaRelativa);
+        var boleta = await _context.Comprobantes.AsNoTracking().Include(c => c.Venta).SingleAsync();
+        Assert.Equal(EstadoSunat.TicketPendiente, boleta.EstadoSunat);
+        Assert.NotNull(boleta.Venta);
+        Assert.False(boleta.Venta.Declarada);
+        var ticket = await _context.OutboxComprobantes.SingleAsync(o => o.Operacion == OperacionSunat.ConsultarTicket);
+        Assert.Equal(EstadoOutboxComprobante.Pendiente, ticket.Estado);
+        Assert.True(ticket.ProximoIntentoUtc > DateTime.UtcNow);
+        Assert.Contains("No se pudo guardar el CDR", ticket.UltimoError);
     }
 
     [Fact]

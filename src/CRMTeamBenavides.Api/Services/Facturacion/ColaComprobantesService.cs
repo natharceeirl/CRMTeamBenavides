@@ -10,8 +10,8 @@ namespace CRMTeamBenavides.Api.Services.Facturacion;
 /// Cola de envío a SUNAT (<see cref="OutboxComprobante"/>). Cada trabajo se reserva con
 /// <c>FOR UPDATE SKIP LOCKED</c> y <c>ReservadoHastaUtc</c>; si falla, se reprograma con espera
 /// creciente (1, 2, 4, 8, 16 y 32 minutos) hasta <see cref="FacturacionSettings.MaxIntentosEnvio"/>
-/// y después queda fallido con aviso a Gerencia. Reintentar es seguro: SUNAT no registra dos
-/// veces el mismo comprobante (1033).
+/// y después queda fallido con aviso a Gerencia. Si SUNAT responde 1033, queda fallido de
+/// inmediato con un aviso para conciliar la posible colisión de serie y número.
 /// </summary>
 public interface IColaComprobantesService
 {
@@ -93,31 +93,40 @@ public sealed class ColaComprobantesService(
             return;
         }
 
-        var resultado = await emision.EnviarComprobanteAsync(comprobante.Id, null, ct);
+        const string codigoYaRegistrado = InterpretacionRespuestaSunat.CodigoYaRegistrado;
+        // El envío guarda la respuesta antes de que la cola cierre el trabajo. Si quedó pendiente
+        // entre ambos pasos, se vuelve a intentar el aviso sin repetir el envío a SUNAT.
+        var resultado = comprobante.SunatCodigoRespuesta == codigoYaRegistrado
+            ? null
+            : await emision.EnviarComprobanteAsync(comprobante.Id, null, ct);
+        var etiqueta = EmisionElectronicaService.EsNota(comprobante.Tipo) ? "Nota" : "Factura";
 
         switch (comprobante.EstadoSunat)
         {
             case EstadoSunat.Aceptado or EstadoSunat.AceptadoConObservaciones:
                 Completar(trabajo, $"{comprobante.SunatCodigoRespuesta}: {comprobante.SunatDescripcionRespuesta}");
-                if (comprobante.SunatCodigoRespuesta == InterpretacionRespuestaSunat.CodigoYaRegistrado
-                    && comprobante.CdrRutaRelativa is null && sunat.ConsultaCdrDisponible)
-                {
-                    await EncolarAsync($"cdr:{comprobante.Id}", OperacionSunat.ConsultarCdr, comprobante.Id, null, null, null,
-                        DateTime.UtcNow, _settings.MaxIntentosEnvio, ct);
-                }
                 break;
 
             case EstadoSunat.Rechazado:
                 Completar(trabajo, $"{comprobante.SunatCodigoRespuesta}: {comprobante.SunatDescripcionRespuesta}");
-                var etiqueta = EmisionElectronicaService.EsNota(comprobante.Tipo) ? "Nota" : "Factura";
                 await avisos.AvisarGerenciaAsync(
                     $"{etiqueta} {comprobante.Serie}-{comprobante.Numero} rechazada",
                     $"SUNAT la rechazó ({comprobante.SunatCodigoRespuesta}): {comprobante.SunatDescripcionRespuesta}. Corrígela y vuelve a emitirla con el mismo número.",
                     nameof(Comprobante), comprobante.Id, $"sunat:rechazo:{comprobante.Id}:{comprobante.XmlHashSha256}", ct);
                 break;
 
+            case var _ when comprobante.SunatCodigoRespuesta == codigoYaRegistrado:
+                var mensaje = comprobante.SunatDescripcionRespuesta
+                    ?? InterpretacionRespuestaSunat.MensajeConciliacionYaRegistrado(comprobante.Serie, comprobante.Numero);
+                MarcarFallido(trabajo, mensaje);
+                trabajo.ProximoIntentoUtc = null;
+                await avisos.AvisarGerenciaAsync(
+                    $"{etiqueta} {comprobante.Serie}-{comprobante.Numero}: conciliar con SUNAT ({codigoYaRegistrado})",
+                    mensaje, nameof(Comprobante), comprobante.Id, $"sunat:{codigoYaRegistrado}:{comprobante.Id}", ct);
+                break;
+
             default:
-                await ReprogramarAsync(trabajo, resultado.Error ?? "SUNAT no procesó la factura.", ct);
+                await ReprogramarAsync(trabajo, resultado?.Error ?? "SUNAT no procesó la factura.", ct);
                 if (trabajo.Estado == EstadoOutboxComprobante.Fallido && sunat.ConsultaCdrDisponible)
                 {
                     // Antes de darla por perdida se pregunta si SUNAT la tiene: la respuesta pudo perderse.
@@ -228,7 +237,15 @@ public sealed class ColaComprobantesService(
                 return;
 
             case ResultadoSunat.Aceptado or ResultadoSunat.AceptadoConObservaciones:
-                await GuardarCdrResumenAsync(resumen, respuesta, ct);
+                if (!await GuardarCdrResumenAsync(resumen, respuesta, ct))
+                {
+                    await ReprogramarAsync(trabajo, $"No se pudo guardar el CDR de {resumen.Identificador}. Se volverá a consultar.", ct);
+                    return;
+                }
+
+                resumen.SunatCodigoRespuesta = Recortar(respuesta.Codigo, 10);
+                resumen.SunatDescripcionRespuesta = Recortar(respuesta.Descripcion, 1000);
+                resumen.FechaModificacion = DateTime.UtcNow;
                 resumen.Estado = InterpretacionRespuestaSunat.Estado(resultado)!.Value;
                 foreach (var detalle in resumen.Detalles)
                 {
@@ -276,7 +293,7 @@ public sealed class ColaComprobantesService(
     }
 
     /// <summary>D9: lo que SUNAT aceptó queda declarado. Una nota no tiene venta: no declara nada.</summary>
-    private void Declarar(Comprobante comprobante, string? resumen = null)
+    private void Declarar(Comprobante comprobante, string resumen)
     {
         if (comprobante.Venta is null || comprobante.Venta.Declarada)
         {
@@ -297,14 +314,11 @@ public sealed class ColaComprobantesService(
         });
     }
 
-    private async Task GuardarCdrResumenAsync(ResumenDiario resumen, RespuestaSunat respuesta, CancellationToken ct)
+    private async Task<bool> GuardarCdrResumenAsync(ResumenDiario resumen, RespuestaSunat respuesta, CancellationToken ct)
     {
-        resumen.SunatCodigoRespuesta = Recortar(respuesta.Codigo, 10);
-        resumen.SunatDescripcionRespuesta = Recortar(respuesta.Descripcion, 1000);
-        resumen.FechaModificacion = DateTime.UtcNow;
-        if (respuesta.CdrZip is null || resumen.XmlRutaRelativa is null)
+        if (respuesta.CdrZip is null || string.IsNullOrWhiteSpace(resumen.XmlRutaRelativa))
         {
-            return;
+            return false;
         }
 
         var carpeta = Path.GetDirectoryName(resumen.XmlRutaRelativa)!.Replace('\\', '/');
@@ -312,6 +326,7 @@ public sealed class ColaComprobantesService(
         var cdr = await almacenamiento.GuardarAsync($"{carpeta}/R-{nombre}.zip", respuesta.CdrZip, ct);
         resumen.CdrRutaRelativa = cdr.RutaRelativa;
         resumen.CdrHashSha256 = cdr.HashSha256;
+        return true;
     }
 
     /// <summary>
@@ -353,11 +368,11 @@ public sealed class ColaComprobantesService(
         }
     }
 
-    // --- CDR de un comprobante que respondió 1033 (getStatusCdr) ---
+    // --- Consulta por serie y número para conciliación (getStatusCdr) ---
 
     private async Task ProcesarCdrAsync(OutboxComprobante trabajo, CancellationToken ct)
     {
-        var comprobante = await context.Comprobantes.Include(c => c.Venta).FirstOrDefaultAsync(c => c.Id == trabajo.ComprobanteId, ct);
+        var comprobante = await context.Comprobantes.FirstOrDefaultAsync(c => c.Id == trabajo.ComprobanteId, ct);
         if (comprobante is null || comprobante.CdrRutaRelativa is not null)
         {
             Completar(trabajo, "Sin CDR que recuperar.");
@@ -368,36 +383,24 @@ public sealed class ColaComprobantesService(
         var respuesta = await sunat.ConsultarCdrAsync(
             await RucEmisorAsync(ct), CatalogosSunat.CodigoTipoDocumento(tipo), comprobante.Serie!, int.Parse(comprobante.Numero!), ct);
 
-        if (respuesta.CdrZip is null || comprobante.XmlRutaRelativa is null)
+        var cdr = respuesta.CdrZip is null ? null : LectorCdr.Leer(respuesta.CdrZip);
+        if (cdr is null)
         {
             await ReprogramarAsync(trabajo, $"{respuesta.Codigo}: {respuesta.Descripcion}", ct);
             return;
         }
 
-        var carpeta = Path.GetDirectoryName(comprobante.XmlRutaRelativa)!.Replace('\\', '/');
-        var nombre = Path.GetFileNameWithoutExtension(comprobante.XmlRutaRelativa);
-        var cdr = await almacenamiento.GuardarAsync($"{carpeta}/R-{nombre}.zip", respuesta.CdrZip, ct);
-        comprobante.CdrRutaRelativa = cdr.RutaRelativa;
-        comprobante.CdrHashSha256 = cdr.HashSha256;
+        var referencia = $"{comprobante.Serie}-{comprobante.Numero}";
+        var mensaje = Recortar($"SUNAT tiene registrado {referencia} (código {cdr.Codigo}). " +
+            "Puede ser este comprobante con la respuesta perdida o uno anterior con la misma serie y número. " +
+            $"Concílialo a mano en SUNAT. Descripción del CDR: {cdr.Descripcion}", 1000);
+        comprobante.SunatDescripcionRespuesta = mensaje;
         comprobante.FechaModificacion = DateTime.UtcNow;
 
-        // Si la factura había quedado sin respuesta, el CDR dice cómo terminó.
-        if (comprobante.EstadoSunat is not (EstadoSunat.Aceptado or EstadoSunat.AceptadoConObservaciones))
-        {
-            var resultado = InterpretacionRespuestaSunat.Interpretar(respuesta);
-            if (InterpretacionRespuestaSunat.Estado(resultado) is { } estado && resultado != ResultadoSunat.EnProceso)
-            {
-                comprobante.EstadoSunat = estado;
-                comprobante.SunatCodigoRespuesta = Recortar(respuesta.Codigo, 10);
-                comprobante.SunatDescripcionRespuesta = Recortar(respuesta.Descripcion, 1000);
-                if (InterpretacionRespuestaSunat.EsAceptado(resultado))
-                {
-                    Declarar(comprobante);
-                }
-            }
-        }
-
-        Completar(trabajo, $"CDR recuperado ({respuesta.Codigo}).");
+        var etiqueta = EmisionElectronicaService.EsNota(comprobante.Tipo) ? "Nota" : "Factura";
+        await avisos.AvisarGerenciaAsync($"{etiqueta} {referencia}: conciliar CDR con SUNAT", mensaje,
+            nameof(Comprobante), comprobante.Id, $"sunat:conciliar-cdr:{comprobante.Id}", ct);
+        Completar(trabajo, mensaje);
     }
 
     // --- Reserva, reprogramación y estados ---
@@ -499,7 +502,7 @@ public sealed class ColaComprobantesService(
         Anotar(trabajo, "reintento", error);
     }
 
-    private async Task FallarAsync(OutboxComprobante trabajo, string error, CancellationToken ct)
+    private static void MarcarFallido(OutboxComprobante trabajo, string error)
     {
         trabajo.Estado = EstadoOutboxComprobante.Fallido;
         trabajo.ReservadoHastaUtc = null;
@@ -507,7 +510,11 @@ public sealed class ColaComprobantesService(
         trabajo.FechaProcesadoUtc = DateTime.UtcNow;
         trabajo.FechaModificacion = DateTime.UtcNow;
         Anotar(trabajo, "fallido", error);
+    }
 
+    private async Task FallarAsync(OutboxComprobante trabajo, string error, CancellationToken ct)
+    {
+        MarcarFallido(trabajo, error);
         var (titulo, entidad, entidadId) = trabajo.Operacion switch
         {
             OperacionSunat.EnviarResumenBoletas or OperacionSunat.ComunicacionBaja or OperacionSunat.ConsultarTicket =>

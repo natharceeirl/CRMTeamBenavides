@@ -58,7 +58,7 @@ public sealed partial class SunatProviderSoap(
         return string.IsNullOrWhiteSpace(contenido)
             ? RespuestaSunat.Excepcion(Hijo(respuesta!, "statusCode")?.Trim() ?? "SOAP",
                 Hijo(respuesta!, "statusMessage")?.Trim() ?? "SUNAT no devolvió el CDR.")
-            : RespuestaSunat.DesdeCdr(Convert.FromBase64String(contenido));
+            : LeerCdrEnBase64(contenido);
     }
 
     public async Task<RespuestaSunat> EnviarComprobanteAsync(string nombreZip, byte[] zip, CancellationToken ct = default)
@@ -72,7 +72,7 @@ public sealed partial class SunatProviderSoap(
         var cdr = Hijo(respuesta!, "applicationResponse");
         return string.IsNullOrWhiteSpace(cdr)
             ? RespuestaSunat.Excepcion("SOAP", "SUNAT no devolvió el CDR.")
-            : RespuestaSunat.DesdeCdr(Convert.FromBase64String(cdr));
+            : LeerCdrEnBase64(cdr);
     }
 
     public async Task<RespuestaTicketSunat> EnviarResumenAsync(string nombreZip, byte[] zip, CancellationToken ct = default)
@@ -97,17 +97,34 @@ public sealed partial class SunatProviderSoap(
             return falta;
         }
 
-        var codigo = Hijo(respuesta!, "statusCode")?.Trim() ?? string.Empty;
+        var codigo = Hijo(respuesta!, "statusCode")?.Trim();
         var contenido = Hijo(respuesta!, "content");
 
         // 98: todavía en proceso. 0 y 99 traen el CDR (aceptado o con errores).
-        if (codigo == InterpretacionRespuestaSunat.CodigoTicketEnProceso || string.IsNullOrWhiteSpace(contenido))
+        if (codigo == InterpretacionRespuestaSunat.CodigoTicketEnProceso)
         {
-            return RespuestaSunat.Excepcion(codigo.Length > 0 ? codigo : "SOAP",
-                codigo == InterpretacionRespuestaSunat.CodigoTicketEnProceso ? "El ticket todavía está en proceso." : "SUNAT no devolvió el CDR del ticket.");
+            return RespuestaSunat.Excepcion(codigo, "El ticket todavía está en proceso.");
         }
 
-        return RespuestaSunat.DesdeCdr(Convert.FromBase64String(contenido));
+        if (string.IsNullOrWhiteSpace(contenido))
+        {
+            var estadoRecibido = string.IsNullOrEmpty(codigo) ? "ausente" : codigo;
+            return RespuestaSunat.Excepcion("CDR", $"SUNAT respondió con statusCode {estadoRecibido} sin el CDR del ticket. Se volverá a consultar.");
+        }
+
+        return LeerCdrEnBase64(contenido);
+    }
+
+    private static RespuestaSunat LeerCdrEnBase64(string contenido)
+    {
+        try
+        {
+            return RespuestaSunat.DesdeCdr(Convert.FromBase64String(contenido));
+        }
+        catch (FormatException)
+        {
+            return RespuestaSunat.Excepcion("CDR", "SUNAT devolvió un CDR con contenido base64 inválido.");
+        }
     }
 
     private static XElement[] Archivo(string nombreZip, byte[] zip) =>

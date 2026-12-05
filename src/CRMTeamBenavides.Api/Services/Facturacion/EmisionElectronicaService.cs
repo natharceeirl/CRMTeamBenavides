@@ -29,8 +29,8 @@ public interface IEmisionElectronicaService
 
     /// <summary>
     /// Envía un comprobante firmado por <c>sendBill</c>: facturas siempre; boletas solo en Beta,
-    /// para validar su XML (en producción van por Resumen Diario). El reintento es seguro:
-    /// SUNAT no registra dos veces el mismo comprobante y responde 1033, que se toma como aceptado.
+    /// para validar su XML (en producción van por Resumen Diario). Si SUNAT responde 1033,
+    /// el comprobante queda pendiente de conciliación manual por una posible colisión de numeración.
     /// </summary>
     Task<ServiceResult<ResultadoEmision>> EnviarComprobanteAsync(Guid comprobanteId, Guid? usuarioId = null, CancellationToken ct = default);
 
@@ -358,34 +358,44 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Incluye el timeout de HttpClient, que llega como TaskCanceledException.
-            // Resultado incierto: puede que SUNAT lo haya recibido. Reintentar es seguro (1033).
+            // Resultado incierto: se puede reintentar. Si SUNAT responde 1033, toca conciliar a mano.
             _logger.LogWarning(ex, "Sin respuesta de SUNAT ({Modo}) al enviar {Archivo}", _sunat.Modo, nombre);
-            comprobante.SunatDescripcionRespuesta = "Sin respuesta de SUNAT; se puede reintentar.";
+            const string mensaje = "No hubo respuesta de SUNAT. Se puede reintentar. Si SUNAT responde 1033, el comprobante queda pendiente de conciliación manual.";
+            if (comprobante.SunatCodigoRespuesta != InterpretacionRespuestaSunat.CodigoYaRegistrado)
+            {
+                comprobante.SunatDescripcionRespuesta = mensaje;
+            }
             comprobante.FechaModificacion = DateTime.UtcNow;
             await _context.SaveChangesAsync(ct);
-            return ServiceResult<ResultadoEmision>.Invalid(
-                "No hubo respuesta de SUNAT. Se puede reintentar: SUNAT no registra dos veces el mismo comprobante.");
+            return ServiceResult<ResultadoEmision>.Invalid(mensaje);
         }
 
-        var resultado = InterpretacionRespuestaSunat.Interpretar(respuesta);
+        var conciliacion = InterpretacionRespuestaSunat.EsYaRegistrado(respuesta)
+            ? InterpretacionRespuestaSunat.MensajeConciliacionYaRegistrado(comprobante.Serie, comprobante.Numero, respuesta.Descripcion)
+            : null;
         comprobante.SunatCodigoRespuesta = Recortar(respuesta.Codigo, 10);
-        comprobante.SunatDescripcionRespuesta = Recortar(
-            respuesta.Codigo == InterpretacionRespuestaSunat.CodigoYaRegistrado
-                ? $"Registrado previamente en SUNAT (1033): {respuesta.Descripcion}"
-                : respuesta.Descripcion,
-            1000);
+        comprobante.SunatDescripcionRespuesta = conciliacion ?? Recortar(respuesta.Descripcion, 1000);
         comprobante.FechaModificacion = DateTime.UtcNow;
         if (usuarioId.HasValue) comprobante.ModificadoPorId = usuarioId;
 
+        if (conciliacion is not null)
+        {
+            AuditarEnvio(comprobante, nombre, respuesta, usuarioId);
+            await _context.SaveChangesAsync(ct);
+            return ServiceResult<ResultadoEmision>.Invalid(conciliacion);
+        }
+
+        var resultado = InterpretacionRespuestaSunat.Interpretar(respuesta);
         var estado = InterpretacionRespuestaSunat.Estado(resultado);
         if (estado is null || resultado == ResultadoSunat.EnProceso)
         {
-            // Excepción: SUNAT no lo procesó y el número sigue libre; queda firmado para corregir o reintentar.
+            // Sin respuesta concluyente, conserva el estado para corregir el envío o reintentarlo.
             await _context.SaveChangesAsync(ct);
             return ServiceResult<ResultadoEmision>.Invalid(
                 $"SUNAT no procesó la factura ({respuesta.Codigo}): {respuesta.Descripcion}");
         }
 
+        // La aceptación exige un CDR legible. Se guarda antes de cambiar el estado o declarar la venta.
         if (respuesta.CdrZip is not null)
         {
             var carpeta = Path.GetDirectoryName(comprobante.XmlRutaRelativa)!.Replace('\\', '/');
@@ -412,6 +422,16 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
             });
         }
 
+        AuditarEnvio(comprobante, nombre, respuesta, usuarioId);
+        await _context.SaveChangesAsync(ct);
+
+        return ServiceResult<ResultadoEmision>.Success(new ResultadoEmision(
+            comprobante.Id, nombre, comprobante.EstadoSunat, comprobante.HashFirma,
+            comprobante.SunatCodigoRespuesta, comprobante.SunatDescripcionRespuesta, respuesta.Observaciones));
+    }
+
+    private void AuditarEnvio(Comprobante comprobante, string nombre, RespuestaSunat respuesta, Guid? usuarioId)
+    {
         _auditoria.EncolarEventoEnTransaccion(usuarioId, EventoAuditoriaTipo.Modificacion, "Comprobante", comprobante.Id.ToString(), new
         {
             Accion = "EnviarComprobanteSunat",
@@ -421,11 +441,6 @@ public sealed class EmisionElectronicaService : IEmisionElectronicaService
             Estado = comprobante.EstadoSunat.ToString(),
             respuesta.Observaciones
         });
-        await _context.SaveChangesAsync(ct);
-
-        return ServiceResult<ResultadoEmision>.Success(new ResultadoEmision(
-            comprobante.Id, nombre, comprobante.EstadoSunat, comprobante.HashFirma,
-            comprobante.SunatCodigoRespuesta, comprobante.SunatDescripcionRespuesta, respuesta.Observaciones));
     }
 
     private async Task<IReadOnlyDictionary<Guid, string>> DescripcionesOrigenAsync(Venta venta, CancellationToken ct)

@@ -114,7 +114,7 @@ public enum OperacionSunat
     ConsultarTicket = 2,
     /// <summary>Comunicación de baja vía <c>sendSummary</c> (devuelve ticket).</summary>
     ComunicacionBaja = 3,
-    /// <summary>CDR de un comprobante que SUNAT dio por registrado (1033) sin devolverlo (<c>getStatusCdr</c>, solo producción).</summary>
+    /// <summary>Consulta por serie y número para conciliar un envío sin respuesta (<c>getStatusCdr</c>, solo producción).</summary>
     ConsultarCdr = 4
 }
 
@@ -133,9 +133,8 @@ public enum EstadoOutboxComprobante
 
 /// <summary>
 /// Cola transaccional Outbox para el envío resiliente de comprobantes a SUNAT, por el
-/// volumen alto (mismo patrón que <see cref="OutboxMensajeWhatsApp"/>). A diferencia de
-/// WhatsApp, SUNAT es idempotente por (RUC, Tipo, Serie, Número), así que el reintento es
-/// seguro y el código de respuesta 1033 ("ya registrado") se trata como aceptado.
+/// volumen alto (mismo patrón que <see cref="OutboxMensajeWhatsApp"/>). El código 1033
+/// apunta a una posible colisión de serie y número y requiere conciliación manual.
 /// </summary>
 public class OutboxComprobante : BaseEntity
 {

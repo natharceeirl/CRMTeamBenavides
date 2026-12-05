@@ -64,7 +64,7 @@ public class SunatSoapTests : IDisposable
     private static string Falta(string codigo, string mensaje) =>
         Sobre($"<soap-env:Fault><faultcode>{codigo}</faultcode><faultstring>{mensaje}</faultstring></soap-env:Fault>");
 
-    private static byte[] CdrZip(string codigo = "0", string descripcion = "La Factura numero F001-1, ha sido aceptada") =>
+    internal static byte[] CdrZip(string codigo = "0", string descripcion = "La Factura numero F001-1, ha sido aceptada") =>
         PaqueteSunat.Comprimir($"R-{Ruc}-01-F001-1", Encoding.UTF8.GetBytes($"""
             <ar:ApplicationResponse xmlns:ar="urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2"
                 xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -112,7 +112,7 @@ public class SunatSoapTests : IDisposable
     }
 
     [Theory]
-    [InlineData("soap-env:Client.1033", "El comprobante fue registrado previamente con otros datos", "1033", ResultadoSunat.Aceptado)]
+    [InlineData("soap-env:Client.1033", "El comprobante fue registrado previamente con otros datos", "1033", ResultadoSunat.Excepcion)]
     [InlineData("soap-env:Client.0111", "No tiene el perfil para enviar comprobantes electronicos", "0111", ResultadoSunat.Excepcion)]
     [InlineData("soap-env:Server", "0130 - El sistema no puede responder su solicitud", "0130", ResultadoSunat.Excepcion)]
     [InlineData("soap-env:Client.2335", "El documento electrónico ingresado ha sido alterado", "2335", ResultadoSunat.Rechazado)]
@@ -125,6 +125,34 @@ public class SunatSoapTests : IDisposable
         Assert.Equal(codigo, respuesta.Codigo);
         Assert.Equal(faultstring, respuesta.Descripcion);
         Assert.Equal(resultado, InterpretacionRespuestaSunat.Interpretar(respuesta));
+    }
+
+    [Theory]
+    [InlineData("**base64 inválido**")]
+    [InlineData("AQID")]
+    public async Task SendBill_ConCdrCorrupto_DevuelveExcepcion(string contenido)
+    {
+        var manejador = new ManejadorFalso(_ => (HttpStatusCode.OK, Sobre(
+            $"<sendBillResponse><applicationResponse>{contenido}</applicationResponse></sendBillResponse>")));
+
+        var respuesta = await Proveedor(manejador).EnviarComprobanteAsync("x.zip", [1]);
+
+        Assert.Equal("CDR", respuesta.Codigo);
+        Assert.Null(respuesta.CdrZip);
+        Assert.Equal(ResultadoSunat.Excepcion, InterpretacionRespuestaSunat.Interpretar(respuesta));
+    }
+
+    [Fact]
+    public async Task GetStatusCdr_ConBase64Invalido_DevuelveExcepcion()
+    {
+        var manejador = new ManejadorFalso(_ => (HttpStatusCode.OK, Sobre(
+            "<getStatusCdrResponse><statusCode>0</statusCode><content>**base64 inválido**</content></getStatusCdrResponse>")));
+
+        var respuesta = await Proveedor(manejador, FacturacionSettings.ModoProduccion).ConsultarCdrAsync(Ruc, "01", "F001", 1);
+
+        Assert.Equal("CDR", respuesta.Codigo);
+        Assert.Null(respuesta.CdrZip);
+        Assert.Equal(ResultadoSunat.Excepcion, InterpretacionRespuestaSunat.Interpretar(respuesta));
     }
 
     [Fact]
@@ -165,6 +193,34 @@ public class SunatSoapTests : IDisposable
         Assert.Equal(ResultadoSunat.EnProceso, InterpretacionRespuestaSunat.Interpretar(enProceso));
         Assert.Equal(ResultadoSunat.Aceptado, InterpretacionRespuestaSunat.Interpretar(terminado));
         Assert.Equal("\"urn:getStatus\"", manejador.Recibidas[1].SoapAction);
+    }
+
+    internal static SunatProviderSoap ProveedorConEstadoDeTicket(string codigo, string? contenido)
+    {
+        var elementoContenido = contenido is null ? string.Empty : $"<content>{contenido}</content>";
+        return Proveedor(new ManejadorFalso(_ => (HttpStatusCode.OK, Sobre(
+            $"<getStatusResponse><status><statusCode>{codigo}</statusCode>{elementoContenido}</status></getStatusResponse>"))));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("**base64 inválido**")]
+    [InlineData("AQID")]
+    public async Task GetStatus_CodigoCeroSinCdrLegible_DevuelveExcepcion(string? contenido)
+    {
+        var proveedor = ProveedorConEstadoDeTicket("0", contenido);
+
+        var respuesta = await proveedor.ConsultarTicketAsync("123");
+
+        Assert.Equal("CDR", respuesta.Codigo);
+        Assert.Null(respuesta.CdrZip);
+        Assert.Equal(ResultadoSunat.Excepcion, InterpretacionRespuestaSunat.Interpretar(respuesta));
+        if (string.IsNullOrEmpty(contenido))
+        {
+            Assert.Contains("statusCode 0", respuesta.Descripcion);
+            Assert.Contains("volverá a consultar", respuesta.Descripcion);
+        }
     }
 
     // --- Credenciales por ambiente ---
