@@ -78,16 +78,20 @@ public record ActualizarOrdenServicioRequest(
     Guid? TecnicoAsignadoId = null,
     bool? ReportarAYamaha = null,
     string? NumeroOrden = null,
-    DateTime? FechaIngreso = null);
+    DateTime? FechaIngreso = null,
+    DateTime? FechaSalida = null,
+    DateTime? FechaCierre = null);
 
 /// <summary>
-/// Corrección acotada del número de OS y/o la fecha y hora de ingreso.
-/// Permitida en cualquier estado de la orden (incluidas Entregada y Cancelada)
-/// sin habilitar la edición del resto de datos de una orden cerrada.
+/// Corrección acotada del número de OS, la fecha y hora de ingreso y, en órdenes cerradas,
+/// la fecha real de entrega (FechaSalida, solo en Entregada) y la fecha de cierre/cancelación (FechaCierre).
+/// No habilita la edición del resto de datos de una orden cerrada ni altera FechaCreacion/FechaApertura ni pagos.
 /// </summary>
 public record ActualizarIdentificacionOrdenRequest(
     string? NumeroOrden = null,
-    DateTime? FechaIngreso = null);
+    DateTime? FechaIngreso = null,
+    DateTime? FechaSalida = null,
+    DateTime? FechaCierre = null);
 
 /// <summary>
 /// <c>PrecioIncluyeIgv</c> solo vale para mano de obra y terceros: si el precio escrito
@@ -120,7 +124,9 @@ public record AsignarTecnicoRequest(
 
 public record CambiarEstadoOrdenServicioRequest(
     EstadoOrdenServicio NuevoEstado,
-    string? Observaciones);
+    string? Observaciones,
+    DateTime? FechaSalida = null,
+    DateTime? FechaCierre = null);
 
 public record ResponderPresupuestoClienteRequest(
     EstadoPresupuestoCliente Estado,
@@ -226,7 +232,8 @@ public record OrdenServicioResponse(
     List<int>? TiposAtencionIds = null,
     // Op. gratuitas: lo que valen las líneas gratuitas, con IGV. No se suma al total.
     decimal SubtotalGratuito = 0m,
-    bool ReportarAYamaha = false);
+    bool ReportarAYamaha = false,
+    DateTime? FechaCreacion = null);
 
 public record OrdenServicioDetalleResponse(
     Guid Id,
@@ -296,4 +303,5 @@ public record OrdenServicioDetalleResponse(
     List<int>? TiposAtencionIds = null,
     // Op. gratuitas: lo que valen las líneas gratuitas, con IGV. No se suma al total.
     decimal SubtotalGratuito = 0m,
-    bool ReportarAYamaha = false);
+    bool ReportarAYamaha = false,
+    DateTime? FechaCreacion = null);

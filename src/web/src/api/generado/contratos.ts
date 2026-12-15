@@ -1225,6 +1225,8 @@ export type ActualizarDetalleServicioRequest = {
 export type ActualizarIdentificacionOrdenRequest = {
   numeroOrden?: string | null
   fechaIngreso?: string | null
+  fechaSalida?: string | null
+  fechaCierre?: string | null
 }
 
 export type ActualizarOrdenServicioRequest = {
@@ -1244,6 +1246,8 @@ export type ActualizarOrdenServicioRequest = {
   reportarAYamaha?: boolean | null
   numeroOrden?: string | null
   fechaIngreso?: string | null
+  fechaSalida?: string | null
+  fechaCierre?: string | null
 }
 
 export type AgregarDetalleServicioRequest = {
@@ -1292,6 +1296,8 @@ export type AsignarTecnicoRequest = {
 export type CambiarEstadoOrdenServicioRequest = {
   nuevoEstado: EstadoOrdenServicio
   observaciones?: string | null
+  fechaSalida?: string | null
+  fechaCierre?: string | null
 }
 
 export type ClienteNuevoRequest = {
@@ -1505,6 +1511,7 @@ export type OrdenServicioDetalleResponse = {
   tiposAtencionIds: number[] | null
   subtotalGratuito: number
   reportarAYamaha: boolean
+  fechaCreacion: string | null
 }
 
 export type OrdenServicioResponse = {
@@ -1564,6 +1571,7 @@ export type OrdenServicioResponse = {
   tiposAtencionIds: number[] | null
   subtotalGratuito: number
   reportarAYamaha: boolean
+  fechaCreacion: string | null
 }
 
 export type RegistrarDiagnosticoRequest = {

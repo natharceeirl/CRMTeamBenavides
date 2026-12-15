@@ -24,6 +24,7 @@ const ordenDetalleBase: OrdenServicioDetalleResponse = {
   tecnicoNombre: null,
   estado: 'Abierta',
   estadoId: 0,
+  fechaCreacion: '2026-11-20T15:00:00Z',
   fechaApertura: '2026-11-20T15:00:00Z',
   fechaCierre: null,
   diagnostico: null,
@@ -166,6 +167,83 @@ describe('ModalEditarOrden', () => {
       fechaIngreso: dayjs('2026-11-19 10:15').toISOString(),
     })
     // Nunca invoca PUT general para órdenes cerradas
+    expect(llamadas.some((l) => l.metodo === 'PUT')).toBe(false)
+  }, 15_000)
+
+  it('en orden entregada permite corregir fecha real de entrega y fecha de cierre mostrando registro inmutable', async () => {
+    const usuario = userEvent.setup()
+    const ordenEntregada: OrdenServicioDetalleResponse = {
+      ...ordenDetalleBase,
+      estado: 'Entregada',
+      estadoId: 5,
+      fechaCreacion: '2026-11-23T15:00:00Z',
+      fechaIngreso: '2026-11-18T14:30:00Z',
+      fechaSalida: '2026-11-22T18:00:00Z',
+      fechaCierre: '2026-11-23T15:05:00Z',
+    }
+    const { llamadas } = apiFalsa({
+      'PATCH /ordenes-servicio/o1/identificacion': () => ordenEntregada,
+    })
+
+    montar(<ModalEditarOrden abierto orden={ordenEntregada} soloIdentificacion onCerrar={vi.fn()} />)
+
+    expect(screen.getByText(/Registro en sistema:/)).toBeTruthy()
+    const campoSalida = screen.getByLabelText('Fecha y hora real de entrega') as HTMLInputElement
+    await usuario.clear(campoSalida)
+    await usuario.type(campoSalida, '21/11/2026 16:30{Enter}')
+
+    const campoCierre = screen.getByLabelText('Fecha y hora de cierre') as HTMLInputElement
+    await usuario.clear(campoCierre)
+    await usuario.type(campoCierre, '21/11/2026 17:00{Enter}')
+
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await vi.waitFor(() =>
+      expect(llamadas.some((l) => l.metodo === 'PATCH' && l.ruta === '/ordenes-servicio/o1/identificacion')).toBe(true),
+    )
+    const cuerpo = JSON.parse(String(llamadas.find((l) => l.metodo === 'PATCH')?.cuerpo))
+    expect(cuerpo).toEqual({
+      numeroOrden: null,
+      fechaIngreso: null,
+      fechaSalida: dayjs('2026-11-21 16:30').toISOString(),
+      fechaCierre: dayjs('2026-11-21 17:00').toISOString(),
+    })
+    expect(llamadas.some((l) => l.metodo === 'PUT')).toBe(false)
+  }, 15_000)
+
+  it('en orden cancelada permite corregir fecha de cancelación/cierre y no muestra fecha real de entrega', async () => {
+    const usuario = userEvent.setup()
+    const ordenCancelada: OrdenServicioDetalleResponse = {
+      ...ordenDetalleBase,
+      estado: 'Cancelada',
+      estadoId: 6,
+      fechaCreacion: '2026-11-23T15:00:00Z',
+      fechaIngreso: '2026-11-18T14:30:00Z',
+      fechaSalida: null,
+      fechaCierre: '2026-11-22T18:00:00Z',
+    }
+    const { llamadas } = apiFalsa({
+      'PATCH /ordenes-servicio/o1/identificacion': () => ordenCancelada,
+    })
+
+    montar(<ModalEditarOrden abierto orden={ordenCancelada} soloIdentificacion onCerrar={vi.fn()} />)
+
+    expect(screen.queryByLabelText('Fecha y hora real de entrega')).toBeNull()
+    const campoCierre = screen.getByLabelText('Fecha y hora de cancelación / cierre') as HTMLInputElement
+    await usuario.clear(campoCierre)
+    await usuario.type(campoCierre, '20/11/2026 11:00{Enter}')
+
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await vi.waitFor(() =>
+      expect(llamadas.some((l) => l.metodo === 'PATCH' && l.ruta === '/ordenes-servicio/o1/identificacion')).toBe(true),
+    )
+    const cuerpo = JSON.parse(String(llamadas.find((l) => l.metodo === 'PATCH')?.cuerpo))
+    expect(cuerpo).toEqual({
+      numeroOrden: null,
+      fechaIngreso: null,
+      fechaCierre: dayjs('2026-11-20 11:00').toISOString(),
+    })
     expect(llamadas.some((l) => l.metodo === 'PUT')).toBe(false)
   }, 15_000)
 })

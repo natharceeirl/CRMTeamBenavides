@@ -383,6 +383,50 @@ export function motivoEntregaInvalida(entrega: Dayjs | null | undefined, ingreso
   return `La entrega estimada no puede ser anterior al ingreso (${ingreso.format('DD/MM/YYYY HH:mm')}).`
 }
 
+/**
+ * Valida la fecha y hora real de entrega (FechaSalida). Admite fechas históricas,
+ * rechaza fechas futuras (con 5 minutos de tolerancia) y exige que no sea anterior al ingreso.
+ */
+export function motivoSalidaInvalida(
+  salida: Dayjs | null | undefined,
+  ingreso: Dayjs,
+  ahora: Dayjs = dayjs(),
+): string | null {
+  if (!salida) return null
+  if (salida.year() <= 1900) {
+    return 'La fecha y hora real de entrega no es válida.'
+  }
+  if (salida.isAfter(ahora.add(5, 'minute'))) {
+    return 'La fecha y hora real de entrega no puede ser futura.'
+  }
+  if (salida.isBefore(ingreso, 'minute')) {
+    return `La fecha real de entrega no puede ser anterior al ingreso (${ingreso.format('DD/MM/YYYY HH:mm')}).`
+  }
+  return null
+}
+
+/**
+ * Valida la fecha y hora de cierre o cancelación (FechaCierre). Admite fechas históricas,
+ * rechaza fechas futuras (con 5 minutos de tolerancia) y exige que no sea anterior al ingreso.
+ */
+export function motivoCierreInvalido(
+  cierre: Dayjs | null | undefined,
+  ingreso: Dayjs,
+  ahora: Dayjs = dayjs(),
+): string | null {
+  if (!cierre) return null
+  if (cierre.year() <= 1900) {
+    return 'La fecha y hora de cierre no es válida.'
+  }
+  if (cierre.isAfter(ahora.add(5, 'minute'))) {
+    return 'La fecha y hora de cierre no puede ser futura.'
+  }
+  if (cierre.isBefore(ingreso, 'minute')) {
+    return `La fecha de cierre no puede ser anterior al ingreso (${ingreso.format('DD/MM/YYYY HH:mm')}).`
+  }
+  return null
+}
+
 /** Filtros que acepta GET /api/ordenes-servicio. La búsqueda, fechas y ordenamiento los resuelve la API. */
 export type FiltrosOrdenes = {
   estado?: number
@@ -541,12 +585,12 @@ export function useActualizarOrden() {
   })
 }
 
-/** PATCH /api/ordenes-servicio/{id}/identificacion: corrección acotada de número de OS y/o fecha de ingreso en cualquier estado. */
+/** PATCH /api/ordenes-servicio/{id}/identificacion: corrección acotada de número de OS y fechas (ingreso, entrega real, cierre). */
 export function useActualizarIdentificacionOrden() {
   const consultas = useQueryClient()
 
   return useMutation({
-    meta: { exito: 'Número y fecha de ingreso actualizados' },
+    meta: { exito: 'Número y fechas de la orden actualizados' },
     mutationFn: ({ id, datos }: { id: string; datos: ActualizarIdentificacionOrdenRequest }) =>
       solicitar<OrdenServicioResponse>(`/ordenes-servicio/${id}/identificacion`, {
         metodo: 'PATCH',

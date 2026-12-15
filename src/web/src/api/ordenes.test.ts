@@ -11,8 +11,10 @@ import {
   esEstadoTerminal,
   fechaIngresoOrden,
   motivoBloqueoAprobacion,
+  motivoCierreInvalido,
   motivoEntregaInvalida,
   motivoIngresoInvalido,
+  motivoSalidaInvalida,
   nombresEstado,
   ordenarOrdenes,
   permiteEditarDetalles,
@@ -289,5 +291,20 @@ describe('validación de fecha y hora de ingreso', () => {
         fechaCierre: '2026-12-02T15:00:00Z',
       }),
     ).toMatch(/posterior a la fecha de cierre/)
+  })
+})
+
+describe('validación de fecha real de entrega y fecha de cierre', () => {
+  it('admite fechas históricas coherentes y rechaza fechas futuras o anteriores al ingreso', () => {
+    const ahora = dayjs('2026-12-15T16:00:00Z')
+    const ingreso = dayjs('2026-12-14T14:00:00Z')
+
+    expect(motivoSalidaInvalida(dayjs('2026-12-14T22:00:00Z'), ingreso, ahora)).toBeNull()
+    expect(motivoSalidaInvalida(dayjs('2026-12-14T13:55:00Z'), ingreso, ahora)).toMatch(/anterior al ingreso/)
+    expect(motivoSalidaInvalida(ahora.add(10, 'minute'), ingreso, ahora)).toMatch(/no puede ser futura/)
+
+    expect(motivoCierreInvalido(dayjs('2026-12-14T22:00:00Z'), ingreso, ahora)).toBeNull()
+    expect(motivoCierreInvalido(dayjs('2026-12-14T13:00:00Z'), ingreso, ahora)).toMatch(/anterior al ingreso/)
+    expect(motivoCierreInvalido(ahora.add(10, 'minute'), ingreso, ahora)).toMatch(/no puede ser futura/)
   })
 })

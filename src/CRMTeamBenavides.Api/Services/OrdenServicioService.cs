@@ -752,10 +752,13 @@ public class OrdenServicioService : IOrdenServicioService
             if (TieneOtrosCamposDeActualizacion(request))
             {
                 return ServiceResult<OrdenServicioResponse>.Invalid(
-                    $"No se pueden modificar datos generales en una orden en estado '{orden.Estado}'. Solo se permite corregir el número de orden y la fecha y hora de ingreso.");
+                    $"No se pueden modificar datos generales en una orden en estado '{orden.Estado}'. Solo se permite corregir el número de orden y las fechas de ingreso, entrega o cierre.");
             }
 
-            if (request.NumeroOrden is null && !request.FechaIngreso.HasValue)
+            if (request.NumeroOrden is null
+                && !request.FechaIngreso.HasValue
+                && !request.FechaSalida.HasValue
+                && !request.FechaCierre.HasValue)
             {
                 return ServiceResult<OrdenServicioResponse>.Invalid(
                     $"No se pueden modificar datos en una orden que se encuentra en estado '{orden.Estado}'.");
@@ -764,10 +767,28 @@ public class OrdenServicioService : IOrdenServicioService
             if (!puedeCorregirCerradas)
             {
                 return ServiceResult<OrdenServicioResponse>.Forbidden(
-                    "No tiene autorización para corregir el número de orden o la fecha de ingreso en una orden cerrada.");
+                    "No tiene autorización para corregir el número o las fechas de una orden cerrada.");
             }
 
-            return await AplicarCambioIdentificacionAsync(orden, request.NumeroOrden, request.FechaIngreso, usuarioId);
+            return await AplicarCambioIdentificacionAsync(
+                orden,
+                request.NumeroOrden,
+                request.FechaIngreso,
+                request.FechaSalida,
+                request.FechaCierre,
+                usuarioId);
+        }
+
+        if (request.FechaSalida.HasValue)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(
+                "La fecha real de entrega solo puede registrarse o corregirse en órdenes entregadas.");
+        }
+
+        if (request.FechaCierre.HasValue)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(
+                "La fecha de cierre o cancelación solo puede corregirse en órdenes entregadas o canceladas.");
         }
 
         var (numeroOrdenNuevo, errorNumero) = NumeroOrdenHelper.NormalizarYValidar(request.NumeroOrden);
@@ -924,10 +945,13 @@ public class OrdenServicioService : IOrdenServicioService
         Guid? soloTecnicoId = null,
         Guid? usuarioId = null)
     {
-        if (request.NumeroOrden is null && !request.FechaIngreso.HasValue)
+        if (request.NumeroOrden is null
+            && !request.FechaIngreso.HasValue
+            && !request.FechaSalida.HasValue
+            && !request.FechaCierre.HasValue)
         {
             return ServiceResult<OrdenServicioResponse>.Invalid(
-                "Debe indicar al menos el número de orden o la fecha y hora de ingreso a actualizar.");
+                "Debe indicar al menos el número de orden o una fecha (ingreso, entrega real o cierre) a actualizar.");
         }
 
         var orden = await _context.OrdenesServicio
@@ -948,7 +972,13 @@ public class OrdenServicioService : IOrdenServicioService
                 "No tiene autorización para modificar órdenes asignadas a otro técnico.");
         }
 
-        return await AplicarCambioIdentificacionAsync(orden, request.NumeroOrden, request.FechaIngreso, usuarioId);
+        return await AplicarCambioIdentificacionAsync(
+            orden,
+            request.NumeroOrden,
+            request.FechaIngreso,
+            request.FechaSalida,
+            request.FechaCierre,
+            usuarioId);
     }
 
     private static bool TieneOtrosCamposDeActualizacion(ActualizarOrdenServicioRequest request) =>
@@ -968,15 +998,33 @@ public class OrdenServicioService : IOrdenServicioService
         || request.ReportarAYamaha.HasValue;
 
     /// <summary>
-    /// Corrige únicamente el número visible de la OS y/o su fecha y hora de ingreso.
-    /// Opera en todos los estados (incluidas Entregada y Cancelada) sin tocar ningún otro dato de la orden.
+    /// Corrige únicamente el número visible de la OS, su fecha/hora de ingreso y, en órdenes cerradas,
+    /// la fecha real de entrega (<see cref="OrdenServicio.FechaSalida"/>, solo en Entregada) y la fecha
+    /// de cierre/cancelación (<see cref="OrdenServicio.FechaCierre"/>).
+    /// Nunca altera FechaCreacion, FechaApertura, pagos, ventas ni comprobantes.
     /// </summary>
     private async Task<ServiceResult<OrdenServicioResponse>> AplicarCambioIdentificacionAsync(
         OrdenServicio orden,
         string? numeroOrdenSolicitado,
         DateTime? fechaIngresoSolicitada,
+        DateTime? fechaSalidaSolicitada,
+        DateTime? fechaCierreSolicitada,
         Guid? usuarioId)
     {
+        var esTerminal = orden.Estado == EstadoOrdenServicio.Entregada || orden.Estado == EstadoOrdenServicio.Cancelada;
+
+        if (fechaSalidaSolicitada.HasValue && orden.Estado != EstadoOrdenServicio.Entregada)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(
+                "La fecha real de entrega solo puede registrarse o corregirse en órdenes entregadas.");
+        }
+
+        if (fechaCierreSolicitada.HasValue && !esTerminal)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(
+                "La fecha de cierre o cancelación solo puede corregirse en órdenes entregadas o canceladas.");
+        }
+
         var (numeroOrdenNuevo, errorNumero) = NumeroOrdenHelper.NormalizarYValidar(numeroOrdenSolicitado);
         if (errorNumero is not null)
         {
@@ -995,17 +1043,30 @@ public class OrdenServicioService : IOrdenServicioService
 
         var ahora = DateTime.UtcNow;
         var fechaIngresoAnterior = IngresoDeOrden(orden);
+        var fechaSalidaAnterior = orden.FechaSalida;
+        var fechaCierreAnterior = orden.FechaCierre;
+
         var fechaIngresoNueva = fechaIngresoSolicitada.HasValue
             ? NormalizarUtc(fechaIngresoSolicitada.Value)
             : (DateTime?)null;
+        var fechaSalidaNueva = fechaSalidaSolicitada.HasValue
+            ? NormalizarUtc(fechaSalidaSolicitada.Value)
+            : (DateTime?)null;
+        var fechaCierreNueva = fechaCierreSolicitada.HasValue
+            ? NormalizarUtc(fechaCierreSolicitada.Value)
+            : (DateTime?)null;
+
+        var fechaIngresoEfectiva = fechaIngresoNueva ?? fechaIngresoAnterior;
+        var fechaSalidaEfectiva = fechaSalidaNueva ?? fechaSalidaAnterior;
+        var fechaCierreEfectiva = fechaCierreNueva ?? fechaCierreAnterior;
 
         if (fechaIngresoNueva.HasValue)
         {
             var motivoIngreso = MotivoFechaIngresoInvalida(
                 fechaIngresoNueva.Value,
                 ahora,
-                orden.FechaSalida,
-                orden.FechaCierre);
+                fechaSalidaEfectiva,
+                fechaCierreEfectiva);
             if (motivoIngreso is not null)
             {
                 return ServiceResult<OrdenServicioResponse>.Invalid(motivoIngreso);
@@ -1013,7 +1074,6 @@ public class OrdenServicioService : IOrdenServicioService
 
             // En órdenes activas la fecha de ingreso debe seguir siendo coherente con la entrega estimada.
             // En órdenes terminales (Entregada/Cancelada) la entrega estimada es histórica/no editable y manda FechaSalida/FechaCierre.
-            var esTerminal = orden.Estado == EstadoOrdenServicio.Entregada || orden.Estado == EstadoOrdenServicio.Cancelada;
             if (!esTerminal)
             {
                 var motivoEntrega = MotivoEntregaInvalida(orden.FechaEstimadaEntrega, fechaIngresoNueva.Value);
@@ -1024,15 +1084,37 @@ public class OrdenServicioService : IOrdenServicioService
             }
         }
 
-        var cambiaFechaIngreso = fechaIngresoNueva.HasValue && fechaIngresoNueva.Value != orden.FechaIngreso;
+        if (fechaSalidaNueva.HasValue)
+        {
+            var motivoSalida = MotivoFechaSalidaInvalida(fechaSalidaNueva.Value, ahora, fechaIngresoEfectiva);
+            if (motivoSalida is not null)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(motivoSalida);
+            }
+        }
 
-        if (!cambiaNumeroOrden && !cambiaFechaIngreso)
+        if (fechaCierreNueva.HasValue)
+        {
+            var motivoCierre = MotivoFechaCierreInvalida(fechaCierreNueva.Value, ahora, fechaIngresoEfectiva);
+            if (motivoCierre is not null)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(motivoCierre);
+            }
+        }
+
+        var cambiaFechaIngreso = fechaIngresoNueva.HasValue && fechaIngresoNueva.Value != orden.FechaIngreso;
+        var cambiaFechaSalida = fechaSalidaNueva.HasValue && fechaSalidaNueva.Value != orden.FechaSalida;
+        var cambiaFechaCierre = fechaCierreNueva.HasValue && fechaCierreNueva.Value != orden.FechaCierre;
+
+        if (!cambiaNumeroOrden && !cambiaFechaIngreso && !cambiaFechaSalida && !cambiaFechaCierre)
         {
             return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden));
         }
 
         if (cambiaNumeroOrden) orden.NumeroOrden = numeroOrdenNuevo;
         if (cambiaFechaIngreso) orden.FechaIngreso = fechaIngresoNueva!.Value;
+        if (cambiaFechaSalida) orden.FechaSalida = fechaSalidaNueva!.Value;
+        if (cambiaFechaCierre) orden.FechaCierre = fechaCierreNueva!.Value;
         orden.FechaModificacion = DateTime.UtcNow;
         if (usuarioId.HasValue) orden.ModificadoPorId = usuarioId;
 
@@ -1062,7 +1144,11 @@ public class OrdenServicioService : IOrdenServicioService
                 NumeroOrdenAnterior = cambiaNumeroOrden ? numeroAnterior : null,
                 NumeroOrdenNuevo = cambiaNumeroOrden ? orden.NumeroOrden : null,
                 FechaIngresoAnterior = cambiaFechaIngreso ? (DateTime?)fechaIngresoAnterior : null,
-                FechaIngresoNueva = cambiaFechaIngreso ? (DateTime?)orden.FechaIngreso : null
+                FechaIngresoNueva = cambiaFechaIngreso ? (DateTime?)orden.FechaIngreso : null,
+                FechaSalidaAnterior = cambiaFechaSalida ? fechaSalidaAnterior : null,
+                FechaSalidaNueva = cambiaFechaSalida ? orden.FechaSalida : null,
+                FechaCierreAnterior = cambiaFechaCierre ? fechaCierreAnterior : null,
+                FechaCierreNueva = cambiaFechaCierre ? orden.FechaCierre : null
             });
 
         return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden));
@@ -2052,6 +2138,56 @@ public class OrdenServicioService : IOrdenServicioService
             }
         }
 
+        var ahora = DateTime.UtcNow;
+        var ingresoOrden = IngresoDeOrden(orden);
+        DateTime? fechaSalidaTransicion = null;
+        DateTime? fechaCierreTransicion = null;
+
+        if (request.NuevoEstado == EstadoOrdenServicio.Entregada)
+        {
+            fechaSalidaTransicion = request.FechaSalida.HasValue
+                ? NormalizarUtc(request.FechaSalida.Value)
+                : ahora;
+            fechaCierreTransicion = request.FechaCierre.HasValue
+                ? NormalizarUtc(request.FechaCierre.Value)
+                : ahora;
+
+            var motivoSalida = MotivoFechaSalidaInvalida(fechaSalidaTransicion.Value, ahora, ingresoOrden);
+            if (motivoSalida is not null)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(motivoSalida);
+            }
+
+            var motivoCierre = MotivoFechaCierreInvalida(fechaCierreTransicion.Value, ahora, ingresoOrden);
+            if (motivoCierre is not null)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(motivoCierre);
+            }
+        }
+        else if (request.NuevoEstado == EstadoOrdenServicio.Cancelada)
+        {
+            if (request.FechaSalida.HasValue)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(
+                    "Una orden cancelada no puede registrar fecha real de entrega.");
+            }
+
+            fechaCierreTransicion = request.FechaCierre.HasValue
+                ? NormalizarUtc(request.FechaCierre.Value)
+                : ahora;
+
+            var motivoCierre = MotivoFechaCierreInvalida(fechaCierreTransicion.Value, ahora, ingresoOrden);
+            if (motivoCierre is not null)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(motivoCierre);
+            }
+        }
+        else if (request.FechaSalida.HasValue || request.FechaCierre.HasValue)
+        {
+            return ServiceResult<OrdenServicioResponse>.Invalid(
+                "La fecha de entrega real o de cierre solo aplica al entregar o cancelar la orden.");
+        }
+
         var estadoAnterior = orden.Estado;
 
         // Registrar hito en el historial de estados
@@ -2061,9 +2197,9 @@ public class OrdenServicioService : IOrdenServicioService
             EstadoAnterior  = estadoAnterior,
             EstadoNuevo     = request.NuevoEstado,
             UsuarioId       = usuarioId,
-            FechaCambio     = DateTime.UtcNow,
+            FechaCambio     = ahora,
             Observaciones   = request.Observaciones?.Trim(),
-            FechaCreacion   = DateTime.UtcNow,
+            FechaCreacion   = ahora,
             Activo          = true
         });
 
@@ -2119,8 +2255,8 @@ public class OrdenServicioService : IOrdenServicioService
                 }
 
                 orden.Estado            = EstadoOrdenServicio.Cancelada;
-                orden.FechaCierre       = DateTime.UtcNow;
-                orden.FechaModificacion = DateTime.UtcNow;
+                orden.FechaCierre       = fechaCierreTransicion ?? ahora;
+                orden.FechaModificacion = ahora;
 
                 var solicitudesPendientes = await _context.SolicitudesAprobacion
                     .Where(s => s.Entidad == "OrdenServicio" && s.EntidadId == orden.Id.ToString() && s.Estado == EstadoAprobacionGerencia.Pendiente && s.Activo)
@@ -2154,6 +2290,7 @@ public class OrdenServicioService : IOrdenServicioService
                         OrdenServicioId = orden.Id,
                         EstadoAnterior = estadoAnterior.ToString(),
                         EstadoNuevo = request.NuevoEstado.ToString(),
+                        FechaCierre = orden.FechaCierre,
                         Observaciones = request.Observaciones?.Trim()
                     });
 
@@ -2166,13 +2303,13 @@ public class OrdenServicioService : IOrdenServicioService
             }
         }
 
-        // --- Transición a Entregada: fijar fecha de cierre y fecha de salida ---
+        // --- Transición a Entregada: fijar fecha real de entrega y fecha de cierre ---
         if (request.NuevoEstado == EstadoOrdenServicio.Entregada)
         {
             orden.Estado            = EstadoOrdenServicio.Entregada;
-            orden.FechaCierre       = DateTime.UtcNow;
-            orden.FechaSalida       = DateTime.UtcNow;
-            orden.FechaModificacion = DateTime.UtcNow;
+            orden.FechaSalida       = fechaSalidaTransicion ?? ahora;
+            orden.FechaCierre       = fechaCierreTransicion ?? ahora;
+            orden.FechaModificacion = ahora;
 
             await _context.SaveChangesAsync();
 
@@ -2186,6 +2323,8 @@ public class OrdenServicioService : IOrdenServicioService
                     OrdenServicioId = orden.Id,
                     EstadoAnterior = estadoAnterior.ToString(),
                     EstadoNuevo = request.NuevoEstado.ToString(),
+                    FechaSalida = orden.FechaSalida,
+                    FechaCierre = orden.FechaCierre,
                     Observaciones = request.Observaciones?.Trim()
                 });
 
@@ -2785,6 +2924,61 @@ public class OrdenServicioService : IOrdenServicioService
     }
 
     /// <summary>
+    /// Valida la fecha y hora real de entrega (FechaSalida). Admite fechas históricas
+    /// (por ejemplo, servicio entregado ayer y registrado hoy), rechaza fechas futuras
+    /// (con 5 minutos de tolerancia) y exige que no sea anterior al ingreso.
+    /// </summary>
+    private static string? MotivoFechaSalidaInvalida(
+        DateTime fechaSalidaUtc,
+        DateTime ahoraUtc,
+        DateTime fechaIngresoUtc)
+    {
+        if (fechaSalidaUtc.Year <= 1900)
+        {
+            return "La fecha y hora real de entrega no es válida.";
+        }
+
+        if (fechaSalidaUtc > ahoraUtc.AddMinutes(5))
+        {
+            return "La fecha y hora real de entrega no puede ser futura.";
+        }
+
+        if (TruncarAlMinutoUtc(fechaSalidaUtc) < TruncarAlMinutoUtc(fechaIngresoUtc))
+        {
+            return "La fecha y hora real de entrega no puede ser anterior a la fecha de ingreso.";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Valida la fecha y hora de cierre o cancelación (FechaCierre). Admite fechas históricas,
+    /// rechaza fechas futuras (con 5 minutos de tolerancia) y exige que no sea anterior al ingreso.
+    /// </summary>
+    private static string? MotivoFechaCierreInvalida(
+        DateTime fechaCierreUtc,
+        DateTime ahoraUtc,
+        DateTime fechaIngresoUtc)
+    {
+        if (fechaCierreUtc.Year <= 1900)
+        {
+            return "La fecha y hora de cierre no es válida.";
+        }
+
+        if (fechaCierreUtc > ahoraUtc.AddMinutes(5))
+        {
+            return "La fecha y hora de cierre no puede ser futura.";
+        }
+
+        if (TruncarAlMinutoUtc(fechaCierreUtc) < TruncarAlMinutoUtc(fechaIngresoUtc))
+        {
+            return "La fecha y hora de cierre no puede ser anterior a la fecha de ingreso.";
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Ingreso de la unidad al taller. Las órdenes anteriores al formato de
     /// atención pueden no tenerlo: para esas vale la apertura.
     /// </summary>
@@ -3207,7 +3401,8 @@ public class OrdenServicioService : IOrdenServicioService
             orden.FechaEnvioPresupuesto,
             TiposAtencionOrden.DeLaOrden(orden).Select(tipo => (int)tipo).ToList(),
             orden.SubtotalGratuito,
-            orden.ReportarAYamaha);
+            orden.ReportarAYamaha,
+            orden.FechaCreacion);
     }
 
     private static OrdenServicioDetalleResponse MapToDetalleResponse(OrdenServicio orden)
@@ -3343,7 +3538,8 @@ public class OrdenServicioService : IOrdenServicioService
             orden.FechaEnvioPresupuesto,
             TiposAtencionOrden.DeLaOrden(orden).Select(tipo => (int)tipo).ToList(),
             orden.SubtotalGratuito,
-            orden.ReportarAYamaha);
+            orden.ReportarAYamaha,
+            orden.FechaCreacion);
     }
 
     public async Task<ServiceResult<FormatoAtencionResponse>> GenerarFormatoAtencionAsync(

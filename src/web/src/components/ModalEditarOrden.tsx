@@ -1,6 +1,7 @@
 import dayjs, { type Dayjs } from 'dayjs'
 import { DatePicker, Form, Input, InputNumber, Modal, Select } from 'antd'
 import {
+  ESTADO,
   LONGITUD_MAXIMA_NUMERO_ORDEN,
   MODALIDADES_ATENCION,
   TIPOS_ATENCION,
@@ -8,20 +9,29 @@ import {
   tiposAtencionDe,
   TIPOS_FALLA,
   fechaIngresoOrden,
+  motivoCierreInvalido,
   motivoEntregaInvalida,
   motivoIngresoInvalido,
+  motivoSalidaInvalida,
   useActualizarIdentificacionOrden,
   useActualizarOrden,
   useOrdenes,
 } from '../api/ordenes'
-import type { ModalidadAtencion, OrdenServicioDetalleResponse, TipoAtencion, TipoFalla } from '../api/tipos'
+import type {
+  ActualizarIdentificacionOrdenRequest,
+  ModalidadAtencion,
+  OrdenServicioDetalleResponse,
+  TipoAtencion,
+  TipoFalla,
+} from '../api/tipos'
+import { fechaHoraConAnio } from '../utils/formato'
 import { ordenMidePorHoras, textoLectura, ultimaLecturaRegistrada } from '../utils/unidades'
 import { AvisoError } from './AvisoError'
 
 type Props = {
   abierto: boolean
   orden: OrdenServicioDetalleResponse
-  /** En órdenes Entregadas o Canceladas solo se permite corregir número de OS y fecha/hora de ingreso. */
+  /** En órdenes Entregadas o Canceladas solo se permite corregir número de OS y fechas (ingreso, entrega real y cierre). */
   soloIdentificacion?: boolean
   onCerrar: () => void
 }
@@ -29,6 +39,8 @@ type Props = {
 type Campos = {
   numeroOrden?: string
   fechaIngreso?: Dayjs | null
+  fechaSalida?: Dayjs | null
+  fechaCierre?: Dayjs | null
   tiposAtencion?: TipoAtencion[]
   modalidadAtencion?: ModalidadAtencion
   tipoFalla?: TipoFalla
@@ -42,17 +54,26 @@ type Campos = {
  * Datos de recepción y seguimiento de la orden. La API solo cambia lo que se
  * manda: un campo en null queda como estaba. En modo `soloIdentificacion`
  * (órdenes entregadas o canceladas) únicamente permite corregir número de OS
- * y fecha/hora de ingreso mediante el endpoint acotado PATCH /identificacion.
+ * y fechas de ingreso, entrega real (solo Entregada) y cierre/cancelación
+ * mediante el endpoint acotado PATCH /identificacion.
  */
 export function ModalEditarOrden({ abierto, orden, soloIdentificacion = false, onCerrar }: Readonly<Props>) {
   const [formulario] = Form.useForm<Campos>()
   const actualizar = useActualizarOrden()
   const actualizarIdentificacion = useActualizarIdentificacionOrden()
 
+  const esEntregada = orden.estadoId === ESTADO.entregada
+  const esCancelada = orden.estadoId === ESTADO.cancelada
   const enHoras = ordenMidePorHoras(orden)
   const ingreso = dayjs(fechaIngresoOrden(orden))
+  const salidaInicial = orden.fechaSalida ? dayjs(orden.fechaSalida) : null
+  const cierreInicial = orden.fechaCierre ? dayjs(orden.fechaCierre) : null
   const fechaIngresoForm = Form.useWatch('fechaIngreso', formulario)
+  const fechaSalidaForm = Form.useWatch('fechaSalida', formulario)
+  const fechaCierreForm = Form.useWatch('fechaCierre', formulario)
   const ingresoEfectivo = fechaIngresoForm ?? ingreso
+  const salidaEfectivaIso = (fechaSalidaForm ?? salidaInicial)?.toISOString() ?? null
+  const cierreEfectivoIso = (fechaCierreForm ?? cierreInicial)?.toISOString() ?? null
 
   // La lectura de esta orden no puede ser menor que la de las órdenes que la
   // unidad tuvo antes. La lectura actual de la unidad no cuenta: pudo
@@ -73,18 +94,33 @@ export function ModalEditarOrden({ abierto, orden, soloIdentificacion = false, o
     const numeroRecortado = campos.numeroOrden?.trim() ?? ''
     const cambiaNumero = Boolean(numeroRecortado) && numeroRecortado !== (orden.numeroOrden ?? '')
     const cambiaFechaIngreso = campos.fechaIngreso != null && !campos.fechaIngreso.isSame(ingreso, 'minute')
+    const cambiaFechaSalida =
+      esEntregada &&
+      campos.fechaSalida != null &&
+      (salidaInicial === null || !campos.fechaSalida.isSame(salidaInicial, 'minute'))
+    const cambiaFechaCierre =
+      (esEntregada || esCancelada) &&
+      campos.fechaCierre != null &&
+      (cierreInicial === null || !campos.fechaCierre.isSame(cierreInicial, 'minute'))
 
     if (soloIdentificacion) {
-      if (!cambiaNumero && !cambiaFechaIngreso) {
+      if (!cambiaNumero && !cambiaFechaIngreso && !cambiaFechaSalida && !cambiaFechaCierre) {
         cerrar()
         return
       }
+      const payload: ActualizarIdentificacionOrdenRequest = {
+        numeroOrden: cambiaNumero ? numeroRecortado : null,
+        fechaIngreso: cambiaFechaIngreso ? campos.fechaIngreso!.toISOString() : null,
+      }
+      if (cambiaFechaSalida) {
+        payload.fechaSalida = campos.fechaSalida!.toISOString()
+      }
+      if (cambiaFechaCierre) {
+        payload.fechaCierre = campos.fechaCierre!.toISOString()
+      }
       await actualizarIdentificacion.mutateAsync({
         id: orden.id,
-        datos: {
-          numeroOrden: cambiaNumero ? numeroRecortado : null,
-          fechaIngreso: cambiaFechaIngreso ? campos.fechaIngreso!.toISOString() : null,
-        },
+        datos: payload,
       })
       cerrar()
       return
@@ -111,21 +147,27 @@ export function ModalEditarOrden({ abierto, orden, soloIdentificacion = false, o
 
   return (
     <Modal
-      title={soloIdentificacion ? 'Corregir número y fecha de ingreso' : 'Editar datos de la orden'}
+      title={soloIdentificacion ? 'Corregir número y fechas de la orden' : 'Editar datos de la orden'}
       open={abierto}
       onCancel={cerrar}
       onOk={() => formulario.submit()}
       okText="Guardar"
       cancelText="Cancelar"
       confirmLoading={actualizar.isPending || actualizarIdentificacion.isPending}
-      width={soloIdentificacion ? 520 : 640}
+      width={soloIdentificacion ? 560 : 640}
       destroyOnHidden
     >
       <AvisoError error={actualizar.error ?? actualizarIdentificacion.error} />
       {soloIdentificacion && (
         <p className="texto-secundario" style={{ marginTop: 0, marginBottom: 16 }}>
-          En órdenes entregadas o canceladas solo se permite corregir el número de OS y la fecha y hora de ingreso.
-          El cambio queda registrado en auditoría.
+          {esEntregada
+            ? 'En órdenes entregadas solo se permite corregir el número de OS, la fecha de ingreso, la fecha real de entrega y la fecha de cierre. La fecha de creación del sistema y los pagos no se alteran; el cambio queda en auditoría.'
+            : 'En órdenes canceladas solo se permite corregir el número de OS, la fecha de ingreso y la fecha de cancelación/cierre. La fecha de creación del sistema y los pagos no se alteran; el cambio queda en auditoría.'}
+        </p>
+      )}
+      {soloIdentificacion && (
+        <p className="texto-secundario" style={{ marginTop: -8, marginBottom: 16 }}>
+          Registro en sistema: <strong>{fechaHoraConAnio(orden.fechaCreacion ?? orden.fechaApertura)}</strong> (inmutable)
         </p>
       )}
       <Form<Campos>
@@ -136,6 +178,8 @@ export function ModalEditarOrden({ abierto, orden, soloIdentificacion = false, o
         initialValues={{
           numeroOrden: orden.numeroOrden ?? '',
           fechaIngreso: ingreso,
+          fechaSalida: salidaInicial,
+          fechaCierre: cierreInicial,
           tiposAtencion: tiposAtencionDe(orden) as TipoAtencion[],
           modalidadAtencion: orden.modalidadAtencionId ?? 0,
           tipoFalla: orden.tipoFallaId ?? undefined,
@@ -156,13 +200,14 @@ export function ModalEditarOrden({ abierto, orden, soloIdentificacion = false, o
           <Form.Item
             label="Fecha y hora de ingreso"
             name="fechaIngreso"
+            dependencies={['fechaSalida', 'fechaCierre']}
             rules={[
               { required: true, message: 'Elige la fecha y hora de ingreso' },
               {
                 validator: async (_, valor: Dayjs | null | undefined) => {
                   const motivo = motivoIngresoInvalido(valor, {
-                    fechaSalida: orden.fechaSalida,
-                    fechaCierre: orden.fechaCierre,
+                    fechaSalida: salidaEfectivaIso,
+                    fechaCierre: cierreEfectivoIso,
                   })
                   if (motivo) throw new Error(motivo)
                 },
@@ -176,6 +221,56 @@ export function ModalEditarOrden({ abierto, orden, soloIdentificacion = false, o
               style={{ width: '100%' }}
             />
           </Form.Item>
+          {soloIdentificacion && esEntregada && (
+            <Form.Item
+              label="Fecha y hora real de entrega"
+              name="fechaSalida"
+              dependencies={['fechaIngreso']}
+              rules={[
+                ...(salidaInicial !== null
+                  ? [{ required: true, message: 'Elige la fecha y hora real de entrega' }]
+                  : []),
+                {
+                  validator: async (_, valor: Dayjs | null | undefined) => {
+                    const motivo = motivoSalidaInvalida(valor, ingresoEfectivo)
+                    if (motivo) throw new Error(motivo)
+                  },
+                },
+              ]}
+            >
+              <DatePicker
+                showTime={{ format: 'HH:mm' }}
+                format="DD/MM/YYYY HH:mm"
+                disabledDate={(dia) => dia.isAfter(dayjs(), 'day') || dia.isBefore(ingresoEfectivo, 'day')}
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+          )}
+          {soloIdentificacion && (esEntregada || esCancelada) && (
+            <Form.Item
+              label={esCancelada ? 'Fecha y hora de cancelación / cierre' : 'Fecha y hora de cierre'}
+              name="fechaCierre"
+              dependencies={['fechaIngreso']}
+              rules={[
+                ...(cierreInicial !== null
+                  ? [{ required: true, message: 'Elige la fecha y hora de cierre' }]
+                  : []),
+                {
+                  validator: async (_, valor: Dayjs | null | undefined) => {
+                    const motivo = motivoCierreInvalido(valor, ingresoEfectivo)
+                    if (motivo) throw new Error(motivo)
+                  },
+                },
+              ]}
+            >
+              <DatePicker
+                showTime={{ format: 'HH:mm' }}
+                format="DD/MM/YYYY HH:mm"
+                disabledDate={(dia) => dia.isAfter(dayjs(), 'day') || dia.isBefore(ingresoEfectivo, 'day')}
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+          )}
           {!soloIdentificacion && (
             <>
               <Form.Item label="Tipo de atención" name="tiposAtencion" rules={[reglaTiposAtencion]}>

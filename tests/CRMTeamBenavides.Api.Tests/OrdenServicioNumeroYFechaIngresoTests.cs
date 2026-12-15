@@ -643,4 +643,365 @@ public class OrdenServicioNumeroYFechaIngresoTests : IDisposable
         Assert.DoesNotContain(RolesDefinidos.Vendedor, rolesConPermiso);
         Assert.DoesNotContain(RolesDefinidos.Cliente, rolesConPermiso);
     }
+
+    // -------------------------------------------------------------------------
+    // E. Fecha real de entrega (FechaSalida) y fecha de cierre/cancelación (FechaCierre)
+    // -------------------------------------------------------------------------
+
+    private async Task<(Guid OrdenId, Guid PagoId, DateTime FechaCreacionOriginal, DateTime FechaPagoOriginal)> SembrarOrdenConPagoAsync(
+        EstadoOrdenServicio estado,
+        string numeroOrden,
+        DateTime fechaCreacion,
+        DateTime fechaIngreso,
+        DateTime? fechaSalida = null,
+        DateTime? fechaCierre = null)
+    {
+        return await _identity.ConAsync(async sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            var metodoPago = await ctx.MetodosPago.FirstOrDefaultAsync(m => m.Codigo == "EFECTIVO");
+            if (metodoPago is null)
+            {
+                metodoPago = new MetodoPago { Codigo = "EFECTIVO", Nombre = "Efectivo", Activo = true };
+                ctx.MetodosPago.Add(metodoPago);
+            }
+
+            var cliente = new Cliente { NombreCompleto = "Cliente Entrega Histórica", Activo = true };
+            var unidad = new Vehiculo
+            {
+                Cliente = cliente,
+                Marca = "Yamaha",
+                Modelo = "FZ-S",
+                Placa = "ENT-" + Guid.NewGuid().ToString("N")[..4],
+                Activo = true,
+            };
+            var orden = new OrdenServicio
+            {
+                Vehiculo = unidad,
+                Cliente = cliente,
+                NumeroOrden = numeroOrden,
+                Estado = estado,
+                FechaCreacion = fechaCreacion,
+                FechaApertura = fechaCreacion,
+                FechaIngreso = fechaIngreso,
+                FechaSalida = fechaSalida,
+                FechaCierre = fechaCierre,
+                Observaciones = "Obs intacta",
+                MotivoFalla = "Falla intacta",
+                Diagnostico = "Diagnóstico intacto",
+                Activo = true,
+            };
+            var fechaPago = fechaCreacion.AddMinutes(-30);
+            var pago = new Pago
+            {
+                OrdenServicio = orden,
+                MetodoPago = metodoPago,
+                Monto = 150.00m,
+                Fecha = fechaPago,
+                EsAnticipo = true,
+                Activo = true,
+            };
+            ctx.AddRange(cliente, unidad, orden, pago);
+            await ctx.SaveChangesAsync();
+            return (orden.Id, pago.Id, fechaCreacion, fechaPago);
+        });
+    }
+
+    [Fact]
+    public async Task Registrar_entrega_con_fecha_historica_guarda_FechaSalida_sin_alterar_creacion_ni_pagos()
+    {
+        var dia15Creacion = new DateTime(2026, 12, 15, 16, 0, 0, DateTimeKind.Utc);
+        var dia14Ingreso = new DateTime(2026, 12, 14, 14, 0, 0, DateTimeKind.Utc); // 14/12 09:00 Perú
+        var dia14Entrega = new DateTime(2026, 12, 14, 22, 30, 0, DateTimeKind.Utc); // 14/12 17:30 Perú
+        var usuarioId = Guid.NewGuid();
+
+        var (ordenId, pagoId, fechaCreacionOriginal, fechaPagoOriginal) = await SembrarOrdenConPagoAsync(
+            EstadoOrdenServicio.Lista,
+            numeroOrden: "OS-HIST-ENT-1",
+            fechaCreacion: dia15Creacion,
+            fechaIngreso: dia14Ingreso);
+
+        var entregada = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CambiarEstadoAsync(
+            ordenId,
+            new CambiarEstadoOrdenServicioRequest(
+                NuevoEstado: EstadoOrdenServicio.Entregada,
+                Observaciones: "Entregada el día 14",
+                FechaSalida: dia14Entrega),
+            esTecnico: false,
+            usuarioId: usuarioId));
+
+        Assert.True(entregada.IsSuccess, entregada.Error);
+        Assert.Equal(EstadoOrdenServicio.Entregada.ToString(), entregada.Data!.Estado);
+        Assert.Equal(dia14Entrega, entregada.Data.FechaSalida);
+        Assert.NotNull(entregada.Data.FechaCierre);
+        Assert.Equal(fechaCreacionOriginal, entregada.Data.FechaCreacion);
+        Assert.Equal(fechaCreacionOriginal, entregada.Data.FechaApertura);
+
+        var (ordenBd, pagoBd, logs) = await _identity.ConAsync(async sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            var o = await ctx.OrdenesServicio.AsNoTracking().SingleAsync(x => x.Id == ordenId);
+            var p = await ctx.Pagos.AsNoTracking().SingleAsync(x => x.Id == pagoId);
+            var a = await ctx.EventosAuditoria.AsNoTracking()
+                .Where(e => e.Entidad == "OrdenServicio" && e.EntidadId == ordenId.ToString() && e.Accion == "CambioEstado")
+                .ToListAsync();
+            return (o, p, a);
+        });
+
+        Assert.Equal(dia14Entrega, ordenBd.FechaSalida);
+        Assert.Equal(DateTimeKind.Utc, ordenBd.FechaSalida!.Value.Kind);
+        Assert.Equal(fechaCreacionOriginal, ordenBd.FechaCreacion);
+        Assert.Equal(fechaCreacionOriginal, ordenBd.FechaApertura);
+        Assert.Equal(fechaPagoOriginal, pagoBd.Fecha);
+        Assert.Equal(150.00m, pagoBd.Monto);
+
+        var log = Assert.Single(logs);
+        Assert.Equal(usuarioId, log.UsuarioId);
+        Assert.Contains("FechaSalida", log.Detalle);
+        Assert.Contains("FechaCierre", log.Detalle);
+    }
+
+    [Fact]
+    public async Task Cancelar_orden_con_fecha_historica_guarda_FechaCierre_sin_FechaSalida_ni_alterar_pagos()
+    {
+        var dia15Creacion = new DateTime(2026, 12, 15, 16, 0, 0, DateTimeKind.Utc);
+        var dia14Ingreso = new DateTime(2026, 12, 14, 14, 0, 0, DateTimeKind.Utc);
+        var dia14Cancelacion = new DateTime(2026, 12, 14, 21, 15, 0, DateTimeKind.Utc);
+        var usuarioId = Guid.NewGuid();
+
+        var (ordenId, pagoId, fechaCreacionOriginal, fechaPagoOriginal) = await SembrarOrdenConPagoAsync(
+            EstadoOrdenServicio.Abierta,
+            numeroOrden: "OS-HIST-CAN-1",
+            fechaCreacion: dia15Creacion,
+            fechaIngreso: dia14Ingreso);
+
+        // No permite registrar FechaSalida al cancelar
+        var rechazadaConSalida = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CambiarEstadoAsync(
+            ordenId,
+            new CambiarEstadoOrdenServicioRequest(
+                NuevoEstado: EstadoOrdenServicio.Cancelada,
+                Observaciones: "Anulación inválida con salida",
+                FechaSalida: dia14Cancelacion),
+            esTecnico: false,
+            usuarioId: usuarioId));
+        Assert.Equal(ServiceResultStatus.ValidationError, rechazadaConSalida.Status);
+
+        var cancelada = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().CambiarEstadoAsync(
+            ordenId,
+            new CambiarEstadoOrdenServicioRequest(
+                NuevoEstado: EstadoOrdenServicio.Cancelada,
+                Observaciones: "Cliente desistió ayer",
+                FechaCierre: dia14Cancelacion),
+            esTecnico: false,
+            usuarioId: usuarioId));
+
+        Assert.True(cancelada.IsSuccess, cancelada.Error);
+        Assert.Equal(EstadoOrdenServicio.Cancelada.ToString(), cancelada.Data!.Estado);
+        Assert.Null(cancelada.Data.FechaSalida);
+        Assert.Equal(dia14Cancelacion, cancelada.Data.FechaCierre);
+        Assert.Equal(fechaCreacionOriginal, cancelada.Data.FechaCreacion);
+
+        var (ordenBd, pagoBd, logs) = await _identity.ConAsync(async sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            var o = await ctx.OrdenesServicio.AsNoTracking().SingleAsync(x => x.Id == ordenId);
+            var p = await ctx.Pagos.AsNoTracking().SingleAsync(x => x.Id == pagoId);
+            var a = await ctx.EventosAuditoria.AsNoTracking()
+                .Where(e => e.Entidad == "OrdenServicio" && e.EntidadId == ordenId.ToString() && e.Accion == "CambioEstado")
+                .ToListAsync();
+            return (o, p, a);
+        });
+
+        Assert.Null(ordenBd.FechaSalida);
+        Assert.Equal(dia14Cancelacion, ordenBd.FechaCierre);
+        Assert.Equal(fechaCreacionOriginal, ordenBd.FechaCreacion);
+        Assert.Equal(fechaCreacionOriginal, ordenBd.FechaApertura);
+        Assert.Equal(fechaPagoOriginal, pagoBd.Fecha);
+        Assert.Equal(150.00m, pagoBd.Monto);
+
+        var log = Assert.Single(logs);
+        Assert.Equal(usuarioId, log.UsuarioId);
+        Assert.Contains("FechaCierre", log.Detalle);
+    }
+
+    [Fact]
+    public async Task Corregir_fecha_entrega_y_cierre_en_orden_entregada_audita_normaliza_zona_y_conserva_creacion_y_pagos()
+    {
+        var dia15Creacion = new DateTime(2026, 12, 15, 16, 0, 0, DateTimeKind.Utc);
+        var dia13Ingreso = new DateTime(2026, 12, 13, 14, 0, 0, DateTimeKind.Utc);
+        var dia15EntregaInicial = new DateTime(2026, 12, 15, 16, 10, 0, DateTimeKind.Utc);
+        var dia15CierreInicial = new DateTime(2026, 12, 15, 16, 15, 0, DateTimeKind.Utc);
+        var usuarioId = Guid.NewGuid();
+
+        var (ordenId, pagoId, fechaCreacionOriginal, fechaPagoOriginal) = await SembrarOrdenConPagoAsync(
+            EstadoOrdenServicio.Entregada,
+            numeroOrden: "OS-CORR-ENT-1",
+            fechaCreacion: dia15Creacion,
+            fechaIngreso: dia13Ingreso,
+            fechaSalida: dia15EntregaInicial,
+            fechaCierre: dia15CierreInicial);
+
+        // Simulamos fecha en zona horaria Perú (-05:00): 14/12/2026 17:45 -05:00 => 14/12/2026 22:45 UTC
+        var entregaPeru = new DateTimeOffset(2026, 12, 14, 17, 45, 0, TimeSpan.FromHours(-5));
+        var entregaEsperadaUtc = entregaPeru.UtcDateTime;
+
+        var corregidaSalida = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(
+                ordenId,
+                new ActualizarIdentificacionOrdenRequest(FechaSalida: entregaPeru.LocalDateTime),
+                usuarioId: usuarioId));
+
+        Assert.True(corregidaSalida.IsSuccess, corregidaSalida.Error);
+        Assert.Equal(entregaEsperadaUtc, corregidaSalida.Data!.FechaSalida);
+        Assert.Equal(DateTimeKind.Utc, corregidaSalida.Data.FechaSalida!.Value.Kind);
+        // Al corregir solo la entrega real, FechaCierre, FechaCreacion y FechaApertura NO se sobrescriben
+        Assert.Equal(dia15CierreInicial, corregidaSalida.Data.FechaCierre);
+        Assert.Equal(fechaCreacionOriginal, corregidaSalida.Data.FechaCreacion);
+        Assert.Equal(fechaCreacionOriginal, corregidaSalida.Data.FechaApertura);
+
+        // Ahora corregimos también FechaCierre de forma independiente
+        var cierreCorregidoUtc = new DateTime(2026, 12, 14, 23, 0, 0, DateTimeKind.Utc);
+        var corregidaCierre = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(
+                ordenId,
+                new ActualizarIdentificacionOrdenRequest(FechaCierre: cierreCorregidoUtc),
+                usuarioId: usuarioId));
+
+        Assert.True(corregidaCierre.IsSuccess, corregidaCierre.Error);
+        Assert.Equal(entregaEsperadaUtc, corregidaCierre.Data!.FechaSalida);
+        Assert.Equal(cierreCorregidoUtc, corregidaCierre.Data.FechaCierre);
+
+        // Comprobar detalle consultado, pagos intactos y auditoría con valores anteriores y nuevos
+        var detalle = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().GetByIdAsync(ordenId));
+        Assert.True(detalle.IsSuccess, detalle.Error);
+        Assert.Equal(fechaCreacionOriginal, detalle.Data!.FechaCreacion);
+        Assert.Equal(dia13Ingreso, detalle.Data.FechaIngreso);
+        Assert.Equal(entregaEsperadaUtc, detalle.Data.FechaSalida);
+        Assert.Equal(cierreCorregidoUtc, detalle.Data.FechaCierre);
+
+        var (pagoBd, logs) = await _identity.ConAsync(async sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            var p = await ctx.Pagos.AsNoTracking().SingleAsync(x => x.Id == pagoId);
+            var a = await ctx.EventosAuditoria.AsNoTracking()
+                .Where(e => e.Entidad == "OrdenServicio" && e.EntidadId == ordenId.ToString() && e.Accion == "Actualizar")
+                .OrderBy(e => e.Fecha)
+                .ToListAsync();
+            return (p, a);
+        });
+
+        Assert.Equal(fechaPagoOriginal, pagoBd.Fecha);
+        Assert.Equal(150.00m, pagoBd.Monto);
+        Assert.Equal(2, logs.Count);
+        Assert.Equal(usuarioId, logs[0].UsuarioId);
+        Assert.Contains("FechaSalidaAnterior", logs[0].Detalle);
+        Assert.Contains("FechaSalidaNueva", logs[0].Detalle);
+        Assert.Contains("Entregada", logs[0].Detalle);
+        Assert.Equal(usuarioId, logs[1].UsuarioId);
+        Assert.Contains("FechaCierreAnterior", logs[1].Detalle);
+        Assert.Contains("FechaCierreNueva", logs[1].Detalle);
+    }
+
+    [Fact]
+    public async Task Corregir_orden_cancelada_permite_FechaCierre_rechaza_FechaSalida_y_audita()
+    {
+        var dia15Creacion = new DateTime(2026, 12, 15, 16, 0, 0, DateTimeKind.Utc);
+        var dia13Ingreso = new DateTime(2026, 12, 13, 14, 0, 0, DateTimeKind.Utc);
+        var dia15CierreInicial = new DateTime(2026, 12, 15, 16, 10, 0, DateTimeKind.Utc);
+        var dia14CierreReal = new DateTime(2026, 12, 14, 20, 0, 0, DateTimeKind.Utc);
+        var usuarioId = Guid.NewGuid();
+
+        var (ordenId, pagoId, fechaCreacionOriginal, fechaPagoOriginal) = await SembrarOrdenConPagoAsync(
+            EstadoOrdenServicio.Cancelada,
+            numeroOrden: "OS-CORR-CAN-1",
+            fechaCreacion: dia15Creacion,
+            fechaIngreso: dia13Ingreso,
+            fechaSalida: null,
+            fechaCierre: dia15CierreInicial);
+
+        // Rechaza asignar FechaSalida a una orden cancelada
+        var rechazada = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(
+                ordenId,
+                new ActualizarIdentificacionOrdenRequest(FechaSalida: dia14CierreReal),
+                usuarioId: usuarioId));
+        Assert.Equal(ServiceResultStatus.ValidationError, rechazada.Status);
+
+        // Permite corregir FechaCierre en orden cancelada
+        var corregida = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(
+                ordenId,
+                new ActualizarIdentificacionOrdenRequest(FechaCierre: dia14CierreReal),
+                usuarioId: usuarioId));
+        Assert.True(corregida.IsSuccess, corregida.Error);
+        Assert.Null(corregida.Data!.FechaSalida);
+        Assert.Equal(dia14CierreReal, corregida.Data.FechaCierre);
+        Assert.Equal(fechaCreacionOriginal, corregida.Data.FechaCreacion);
+
+        var (pagoBd, logs) = await _identity.ConAsync(async sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            var p = await ctx.Pagos.AsNoTracking().SingleAsync(x => x.Id == pagoId);
+            var a = await ctx.EventosAuditoria.AsNoTracking()
+                .Where(e => e.Entidad == "OrdenServicio" && e.EntidadId == ordenId.ToString() && e.Accion == "Actualizar")
+                .ToListAsync();
+            return (p, a);
+        });
+
+        Assert.Equal(fechaPagoOriginal, pagoBd.Fecha);
+        var log = Assert.Single(logs);
+        Assert.Equal(usuarioId, log.UsuarioId);
+        Assert.Contains("FechaCierreAnterior", log.Detalle);
+        Assert.Contains("FechaCierreNueva", log.Detalle);
+        Assert.Contains("Cancelada", log.Detalle);
+    }
+
+    [Fact]
+    public async Task Valida_coherencia_y_permisos_al_corregir_fechas_de_entrega_y_cierre()
+    {
+        var ingreso = new DateTime(2026, 12, 10, 15, 0, 0, DateTimeKind.Utc);
+        var entrega = new DateTime(2026, 12, 12, 20, 0, 0, DateTimeKind.Utc);
+        var entregadaId = await SembrarOrdenEnEstadoAsync(
+            EstadoOrdenServicio.Entregada, "OS-VAL-ENT", ingreso, fechaSalida: entrega, fechaCierre: entrega);
+        var abiertaId = await SembrarOrdenEnEstadoAsync(
+            EstadoOrdenServicio.Abierta, "OS-VAL-ABI", ingreso);
+
+        // 1. Entrega anterior al ingreso -> ValidationError
+        var antesDeIngreso = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(entregadaId, new ActualizarIdentificacionOrdenRequest(FechaSalida: ingreso.AddHours(-1))));
+        Assert.Equal(ServiceResultStatus.ValidationError, antesDeIngreso.Status);
+
+        // 2. Entrega o cierre en el futuro -> ValidationError
+        var salidaFutura = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(entregadaId, new ActualizarIdentificacionOrdenRequest(FechaSalida: DateTime.UtcNow.AddHours(2))));
+        Assert.Equal(ServiceResultStatus.ValidationError, salidaFutura.Status);
+
+        var cierreFuturo = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(entregadaId, new ActualizarIdentificacionOrdenRequest(FechaCierre: DateTime.UtcNow.AddHours(2))));
+        Assert.Equal(ServiceResultStatus.ValidationError, cierreFuturo.Status);
+
+        // 3. Orden abierta no puede fijar FechaSalida ni FechaCierre por edición
+        var enAbierta = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(abiertaId, new ActualizarIdentificacionOrdenRequest(FechaSalida: entrega)));
+        Assert.Equal(ServiceResultStatus.ValidationError, enAbierta.Status);
+
+        // 4. Sin permiso específico no puede cambiar FechaSalida ni FechaCierre en orden cerrada vía ActualizarAsync
+        var sinPermiso = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarAsync(
+                entregadaId,
+                new ActualizarOrdenServicioRequest(FechaSalida: ingreso.AddDays(1)),
+                puedeCorregirCerradas: false));
+        Assert.Equal(ServiceResultStatus.Forbidden, sinPermiso.Status);
+
+        // 5. Mover ingreso y entrega juntos a un rango histórico anterior coherente SÍ está permitido
+        var ingresoAnterior = new DateTime(2026, 12, 8, 14, 0, 0, DateTimeKind.Utc);
+        var entregaAnterior = new DateTime(2026, 12, 9, 19, 0, 0, DateTimeKind.Utc);
+        var movidasJuntas = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>()
+            .ActualizarIdentificacionAsync(
+                entregadaId,
+                new ActualizarIdentificacionOrdenRequest(FechaIngreso: ingresoAnterior, FechaSalida: entregaAnterior)));
+        Assert.True(movidasJuntas.IsSuccess, movidasJuntas.Error);
+        Assert.Equal(ingresoAnterior, movidasJuntas.Data!.FechaIngreso);
+        Assert.Equal(entregaAnterior, movidasJuntas.Data.FechaSalida);
+    }
 }

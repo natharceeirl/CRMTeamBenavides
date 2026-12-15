@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Button, Input, Modal, Popconfirm, Table, Tag, Timeline, Tooltip, type TableProps } from 'antd'
+import dayjs, { type Dayjs } from 'dayjs'
+import { Button, DatePicker, Input, Modal, Popconfirm, Table, Tag, Timeline, Tooltip, type TableProps } from 'antd'
 import { Link, useParams } from 'react-router'
 import { BarraSuperior } from '../components/BarraSuperior'
 import { AvisoError } from '../components/AvisoError'
@@ -30,6 +31,8 @@ import {
   etiquetaDe,
   tiposAtencionDe,
   motivoBloqueoAprobacion,
+  motivoCierreInvalido,
+  motivoSalidaInvalida,
   nombresEstado,
   motivoItemsBloqueados,
   useCambiarEstado,
@@ -85,6 +88,7 @@ export function OrdenDetallePage() {
   const [textoSolucion, setTextoSolucion] = useState<string | null>(null)
   const [estadoDestino, setEstadoDestino] = useState<EstadoOrdenServicio | null>(null)
   const [observacionesCambio, setObservacionesCambio] = useState('')
+  const [fechaTransicion, setFechaTransicion] = useState<Dayjs | null>(null)
   const [modalRepuesto, setModalRepuesto] = useState(false)
   const [itemEnEdicion, setItemEnEdicion] = useState<DetalleServicioResponse | null>(null)
   const [modalItem, setModalItem] = useState(false)
@@ -133,6 +137,13 @@ export function OrdenDetallePage() {
     : []
   const historial = [...(datos.historial ?? [])].sort(porFecha)
   const anulando = estadoDestino === ESTADO.cancelada
+  const entregando = estadoDestino === ESTADO.entregada
+  const ingresoOrden = dayjs(fechaIngresoOrden(datos))
+  const errorFechaTransicion = entregando
+    ? motivoSalidaInvalida(fechaTransicion, ingresoOrden)
+    : anulando
+      ? motivoCierreInvalido(fechaTransicion, ingresoOrden)
+      : null
   const bloqueoAprobacion = motivoBloqueoAprobacion(datos)
 
   // Cobro: los adelantos se registran en la orden; al liquidarla nace la venta,
@@ -243,14 +254,23 @@ export function OrdenDetallePage() {
     setTextoSolucion(null)
   }
 
+  const abrirCambioDeEstado = (destino: EstadoOrdenServicio) => {
+    setEstadoDestino(destino)
+    setFechaTransicion(destino === ESTADO.entregada || destino === ESTADO.cancelada ? dayjs() : null)
+  }
+
   const cerrarCambioDeEstado = () => {
     setEstadoDestino(null)
     setObservacionesCambio('')
+    setFechaTransicion(null)
     cambiarEstado.reset()
   }
 
   const confirmarCambioDeEstado = async () => {
     if (estadoDestino === null) {
+      return
+    }
+    if ((entregando || anulando) && (!fechaTransicion || errorFechaTransicion)) {
       return
     }
 
@@ -259,6 +279,8 @@ export function OrdenDetallePage() {
       datos: {
         nuevoEstado: estadoDestino,
         observaciones: observacionesCambio.trim() ? observacionesCambio.trim() : null,
+        ...(entregando && fechaTransicion ? { fechaSalida: fechaTransicion.toISOString() } : {}),
+        ...(anulando && fechaTransicion ? { fechaCierre: fechaTransicion.toISOString() } : {}),
       },
     })
 
@@ -293,7 +315,7 @@ export function OrdenDetallePage() {
             <Button onClick={() => setModalEditar(true)}>Editar datos</Button>
           )}
           {puedeEditarIdentificacion && esEstadoTerminal(datos.estadoId) && (
-            <Button onClick={() => setModalEditar(true)}>Corregir n.° / ingreso</Button>
+            <Button onClick={() => setModalEditar(true)}>Corregir n.° / fechas</Button>
           )}
           <Button onClick={() => setModalFotos(true)}>Fotos</Button>
           <Button onClick={() => setModalFormato(true)}>Formato de atención</Button>
@@ -555,9 +577,21 @@ export function OrdenDetallePage() {
                     <td>{datos.clienteTelefono ?? '—'}</td>
                   </tr>
                   <tr>
-                    <td>Salida</td>
-                    <td>{fechaHora(datos.fechaSalida ?? datos.fechaCierre)}</td>
+                    <td>Registro en sistema</td>
+                    <td>{fechaHoraConAnio(datos.fechaCreacion ?? datos.fechaApertura)}</td>
                   </tr>
+                  {(datos.estadoId === ESTADO.entregada || Boolean(datos.fechaSalida)) && (
+                    <tr>
+                      <td>Entrega real</td>
+                      <td>{fechaHoraConAnio(datos.fechaSalida)}</td>
+                    </tr>
+                  )}
+                  {Boolean(datos.fechaCierre) && (
+                    <tr>
+                      <td>{datos.estadoId === ESTADO.cancelada ? 'Cancelación / cierre' : 'Cierre en sistema'}</td>
+                      <td>{fechaHoraConAnio(datos.fechaCierre)}</td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </section>
@@ -595,7 +629,7 @@ export function OrdenDetallePage() {
                         danger={destino === ESTADO.cancelada}
                         type={destino === ESTADO.cancelada ? 'default' : 'primary'}
                         disabled={Boolean(bloqueado)}
-                        onClick={() => setEstadoDestino(destino)}
+                        onClick={() => abrirCambioDeEstado(destino)}
                       >
                         {destino === ESTADO.cancelada ? 'Anular' : `Pasar a ${nombresEstado[destino]}`}
                       </Button>
@@ -652,12 +686,43 @@ export function OrdenDetallePage() {
         onOk={confirmarCambioDeEstado}
         okText="Confirmar"
         cancelText="Cancelar"
-        okButtonProps={{ danger: anulando, disabled: anulando && !observacionesCambio.trim() }}
+        okButtonProps={{
+          danger: anulando,
+          disabled:
+            (anulando && !observacionesCambio.trim()) ||
+            ((entregando || anulando) && (!fechaTransicion || Boolean(errorFechaTransicion))),
+        }}
         confirmLoading={cambiarEstado.isPending}
         destroyOnHidden
       >
         <AvisoError error={cambiarEstado.error} />
         {anulando && <p>Los repuestos asignados vuelven al stock. La orden no se puede reabrir.</p>}
+        {(entregando || anulando) && (
+          <div style={{ marginBottom: 12 }}>
+            <label htmlFor="fecha-transicion-orden" style={{ display: 'block', marginBottom: 6, fontWeight: 500 }}>
+              {entregando ? 'Fecha y hora real de entrega' : 'Fecha y hora de cancelación / cierre'}
+            </label>
+            <DatePicker
+              id="fecha-transicion-orden"
+              showTime={{ format: 'HH:mm' }}
+              format="DD/MM/YYYY HH:mm"
+              value={fechaTransicion}
+              onChange={(valor) => setFechaTransicion(valor)}
+              disabledDate={(dia) => dia.isAfter(dayjs(), 'day') || dia.isBefore(ingresoOrden, 'day')}
+              status={errorFechaTransicion ? 'error' : undefined}
+              style={{ width: '100%' }}
+            />
+            {errorFechaTransicion ? (
+              <p style={{ color: '#cf1322', marginTop: 6, marginBottom: 0 }}>{errorFechaTransicion}</p>
+            ) : (
+              <p className="texto-secundario" style={{ marginTop: 6, marginBottom: 0 }}>
+                {entregando
+                  ? 'Puedes elegir una fecha anterior si el servicio se entregó otro día. No altera la fecha de registro en el sistema ni los pagos.'
+                  : 'Puedes indicar la fecha real de cancelación. No altera la fecha de registro en el sistema ni los pagos.'}
+              </p>
+            )}
+          </div>
+        )}
         <Input.TextArea
           rows={3}
           value={observacionesCambio}
