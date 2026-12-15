@@ -306,6 +306,7 @@ export type ActualizarCitaRequest = {
   duracionMinutos?: number | null
   motivo: string
   observaciones?: string | null
+  clienteId?: string | null
 }
 
 export type CambiarEstadoCitaRequest = {

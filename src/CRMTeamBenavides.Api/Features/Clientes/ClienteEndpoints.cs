@@ -13,7 +13,7 @@ public static class ClienteEndpoints
     {
         var group = app.MapGroup("/api/clientes").RequireAuthorization();
 
-        group.MapGet("/", async (ClaimsPrincipal user, IClienteService service, ApplicationDbContext dbContext) =>
+        group.MapGet("/", async (string? busqueda, ClaimsPrincipal user, IClienteService service, ApplicationDbContext dbContext) =>
         {
             var isolation = await UserIsolationHelper.ResolverContextoAsync(user, dbContext);
             if (isolation.DebeDenegarAcceso)
@@ -21,7 +21,7 @@ public static class ClienteEndpoints
                 return Results.Ok(new List<ClienteResponse>());
             }
 
-            var clientes = await service.GetAllAsync(isolation.SoloClienteId);
+            var clientes = await service.GetAllAsync(isolation.SoloClienteId, busqueda);
             return Results.Ok(clientes);
         })
         .RequireAuthorization(PermisosDefinidos.ClientesVer)

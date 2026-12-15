@@ -4,7 +4,7 @@ namespace CRMTeamBenavides.Api.Services;
 
 public interface IClienteService
 {
-    Task<List<ClienteResponse>> GetAllAsync(Guid? soloClienteId = null);
+    Task<List<ClienteResponse>> GetAllAsync(Guid? soloClienteId = null, string? busqueda = null);
     Task<ServiceResult<ClienteResponse>> GetByIdAsync(Guid id, Guid? soloClienteId = null);
     Task<ServiceResult<ClienteResponse>> CreateAsync(CreateClienteRequest request);
     Task<ServiceResult<ClienteResponse>> AltaRapidaAsync(AltaRapidaClienteRequest request);

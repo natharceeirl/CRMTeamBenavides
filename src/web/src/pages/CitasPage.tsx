@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import dayjs, { type Dayjs } from 'dayjs'
 import { Button, Select, Space, Spin } from 'antd'
 import { LeftOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons'
@@ -8,10 +8,11 @@ import { EstadoCitaTag } from '../components/EstadoCitaTag'
 import { ModalCita } from '../components/ModalCita'
 import { ModalDetalleCita } from '../components/ModalDetalleCita'
 import { esCitaFinal, nombresEstadoCita, rutaCitas, unidadDeCita, useCitas, type FiltrosCitas } from '../api/citas'
-import type { EstadoCita } from '../api/tipos'
+import type { ClienteResponse, EstadoCita } from '../api/tipos'
 import { useSesion } from '../auth/sesion'
 import { useClientes } from '../api/clientes'
 import { PERMISOS } from '../auth/acceso'
+import { coincideBusquedaCliente, etiquetaCliente } from '../utils/clientes'
 import { descargarArchivo } from '../utils/descarga'
 import { citasPorDia, claveDia, diasDeLaSemana, lunesDe, nombreDia, rangoSemana, textoDuracion } from '../utils/agenda'
 
@@ -20,10 +21,17 @@ const opcionesEstado = Object.entries(nombresEstadoCita).map(([valor, etiqueta])
   label: etiqueta,
 }))
 
+type OpcionFiltroCliente = {
+  value: string
+  label: string
+  cliente: ClienteResponse
+}
+
 export function CitasPage() {
   const [lunes, setLunes] = useState(() => lunesDe(dayjs()))
   const [estado, setEstado] = useState<EstadoCita>()
   const [clienteId, setClienteId] = useState<string>()
+  const [busquedaCliente, setBusquedaCliente] = useState('')
   // `undefined` cerrado; `null` abierto sin fecha; un día, abierto en ese día.
   const [nueva, setNueva] = useState<Dayjs | null | undefined>(undefined)
   const [citaVista, setCitaVista] = useState<string | null>(null)
@@ -33,7 +41,19 @@ export function CitasPage() {
   const { tienePermiso } = useSesion()
   const puedeCrear = tienePermiso(PERMISOS.citasCrear)
   const veClientes = tienePermiso(PERMISOS.clientesVer)
+  const terminoCliente = busquedaCliente.trim()
   const clientes = useClientes(veClientes)
+  const clientesBuscados = useClientes(veClientes && terminoCliente.length > 0, terminoCliente)
+  const opcionesClientes = useMemo<OpcionFiltroCliente[]>(() => {
+    const porId = new Map<string, ClienteResponse>()
+    for (const cliente of clientes.data ?? []) porId.set(cliente.id, cliente)
+    for (const cliente of clientesBuscados.data ?? []) porId.set(cliente.id, cliente)
+    return [...porId.values()].map((cliente) => ({
+      value: cliente.id,
+      label: etiquetaCliente(cliente),
+      cliente,
+    }))
+  }, [clientes.data, clientesBuscados.data])
 
   const filtros: FiltrosCitas = {
     fechaInicio: lunes.toISOString(),
@@ -105,16 +125,24 @@ export function CitasPage() {
               style={{ width: 200 }}
             />
             {veClientes && (
-              <Select<string>
+              <Select<string, OpcionFiltroCliente>
                 id="filtro-cliente-cita"
                 allowClear
-                showSearch={{ optionFilterProp: 'label' }}
-                placeholder="Cliente"
+                showSearch={{
+                  onSearch: setBusquedaCliente,
+                  filterOption: (entrada, opcion) =>
+                    opcion?.cliente ? coincideBusquedaCliente(opcion.cliente, entrada) : false,
+                }}
+                placeholder="Buscar cliente o DNI"
+                notFoundContent="No se encontraron clientes"
                 value={clienteId}
-                onChange={setClienteId}
-                loading={clientes.isPending}
-                options={(clientes.data ?? []).map((cliente) => ({ value: cliente.id, label: cliente.nombreCompleto }))}
-                style={{ width: 260 }}
+                onChange={(valor) => {
+                  setClienteId(valor)
+                  setBusquedaCliente('')
+                }}
+                loading={clientes.isPending || (terminoCliente.length > 0 && clientesBuscados.isFetching)}
+                options={opcionesClientes}
+                style={{ width: 280 }}
               />
             )}
           </div>

@@ -4,6 +4,7 @@ import type { ClienteRequest, ClienteResponse, CodigoActivacionResponse, CuentaA
 
 export const clavesClientes = {
   todos: ['clientes'] as const,
+  busqueda: (texto: string) => ['clientes', 'busqueda', texto] as const,
   uno: (id: string) => ['clientes', id] as const,
   documento: (numero: string) => ['clientes', 'documento', numero] as const,
   cuentaApp: (id: string) => ['clientes', id, 'cuenta-app'] as const,
@@ -27,11 +28,16 @@ export function useClientePorDocumento(numero: string | null) {
 }
 
 /** `habilitado` en falso evita pedir clientes a quien no tiene `clientes.ver` y recibiría 403. */
-export function useClientes(habilitado = true) {
+export function useClientes(habilitado = true, busqueda?: string) {
+  const termino = busqueda?.trim() ?? ''
   return useQuery({
-    queryKey: clavesClientes.todos,
-    queryFn: () => solicitar<ClienteResponse[]>('/clientes'),
+    queryKey: termino ? clavesClientes.busqueda(termino) : clavesClientes.todos,
+    queryFn: () =>
+      solicitar<ClienteResponse[]>(
+        termino ? `/clientes?busqueda=${encodeURIComponent(termino)}` : '/clientes',
+      ),
     enabled: habilitado,
+    placeholderData: termino ? (anterior) => anterior : undefined,
   })
 }
 

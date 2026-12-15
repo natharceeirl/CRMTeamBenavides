@@ -249,13 +249,38 @@ public class CitaService : ICitaService
             return ServiceResult<CitaDetalleResponse>.Invalid($"No se puede modificar una cita con estado {cita.Estado}.");
         }
 
+        var clienteEfectivoId = cita.ClienteId;
+        if (request.ClienteId.HasValue && request.ClienteId.Value != cita.ClienteId)
+        {
+            if (soloClienteId.HasValue)
+            {
+                return ServiceResult<CitaDetalleResponse>.Forbidden("No tiene autorización para cambiar el cliente de la cita.");
+            }
+
+            if (cita.OrdenServicioId.HasValue)
+            {
+                return ServiceResult<CitaDetalleResponse>.Invalid(
+                    "No se puede cambiar el cliente de una cita que ya tiene una orden de servicio vinculada.");
+            }
+
+            var nuevoClienteExiste = await _context.Clientes
+                .AsNoTracking()
+                .AnyAsync(c => c.Id == request.ClienteId.Value && c.Activo, ct);
+            if (!nuevoClienteExiste)
+            {
+                return ServiceResult<CitaDetalleResponse>.Invalid("El cliente especificado no existe o está inactivo.");
+            }
+
+            clienteEfectivoId = request.ClienteId.Value;
+        }
+
         if (request.VehiculoId.HasValue)
         {
             var vehiculo = await _context.Vehiculos
                 .AsNoTracking()
                 .FirstOrDefaultAsync(v => v.Id == request.VehiculoId.Value && v.Activo, ct);
 
-            if (vehiculo is null || vehiculo.ClienteId != cita.ClienteId)
+            if (vehiculo is null || vehiculo.ClienteId != clienteEfectivoId)
             {
                 return ServiceResult<CitaDetalleResponse>.Invalid("La unidad especificada no pertenece al cliente de la cita.");
             }
@@ -271,12 +296,13 @@ public class CitaService : ICitaService
         var duracion = request.DuracionMinutos is > 0 ? request.DuracionMinutos.Value : cita.DuracionMinutos;
         var fechaFin = fechaInicio.AddMinutes(duracion);
 
-        var conflicto = await VerificarConflictosHorarioAsync(cita.Id, request.VehiculoId, cita.ClienteId, fechaInicio, fechaFin, ct);
+        var conflicto = await VerificarConflictosHorarioAsync(cita.Id, request.VehiculoId, clienteEfectivoId, fechaInicio, fechaFin, ct);
         if (conflicto is not null)
         {
             return ServiceResult<CitaDetalleResponse>.Conflict(conflicto);
         }
 
+        cita.ClienteId = clienteEfectivoId;
         cita.VehiculoId = request.VehiculoId;
         cita.FechaHoraProgramada = fechaInicio;
         cita.DuracionMinutos = duracion;

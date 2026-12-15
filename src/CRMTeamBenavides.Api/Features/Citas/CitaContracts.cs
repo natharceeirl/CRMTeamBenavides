@@ -22,7 +22,8 @@ public record ActualizarCitaRequest(
     [Required] DateTime FechaHoraProgramada,
     int? DuracionMinutos,
     [Required] string Motivo,
-    string? Observaciones);
+    string? Observaciones,
+    Guid? ClienteId = null);
 
 public record CambiarEstadoCitaRequest(
     [Required] EstadoCita NuevoEstado,

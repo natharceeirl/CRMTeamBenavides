@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using CRMTeamBenavides.Api.Configuration.Autorizacion;
 using CRMTeamBenavides.Api.Features.Clientes;
 using CRMTeamBenavides.Data;
@@ -16,7 +18,7 @@ public class ClienteService : IClienteService
         _context = context;
     }
 
-    public async Task<List<ClienteResponse>> GetAllAsync(Guid? soloClienteId = null)
+    public async Task<List<ClienteResponse>> GetAllAsync(Guid? soloClienteId = null, string? busqueda = null)
     {
         var query = _context.Clientes
             .AsNoTracking()
@@ -27,10 +29,99 @@ public class ClienteService : IClienteService
             query = query.Where(c => c.Id == soloClienteId.Value);
         }
 
-        return await query
+        var clientes = await query
             .OrderBy(c => c.NombreCompleto)
-            .Select(c => MapToResponse(c))
             .ToListAsync();
+
+        if (!string.IsNullOrWhiteSpace(busqueda))
+        {
+            clientes = clientes
+                .Where(c => CoincideBusqueda(c, busqueda))
+                .ToList();
+        }
+
+        return clientes.Select(MapToResponse).ToList();
+    }
+
+    internal static bool CoincideBusqueda(Cliente cliente, string busqueda)
+    {
+        var tokens = NormalizarParaBusqueda(busqueda)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0)
+        {
+            return true;
+        }
+
+        var campos = new[]
+        {
+            cliente.NumeroDocumento,
+            cliente.DocumentoIdentidad,
+            cliente.NombreCompleto,
+            cliente.RazonSocial,
+            cliente.Nombres,
+            cliente.ApellidoPaterno,
+            cliente.ApellidoMaterno,
+            cliente.Telefono
+        };
+
+        var textosNormalizados = campos
+            .Where(valor => !string.IsNullOrWhiteSpace(valor))
+            .Select(NormalizarParaBusqueda!)
+            .ToArray();
+
+        var docSinSeparadores = NormalizarSoloAlfanumerico(cliente.NumeroDocumento ?? cliente.DocumentoIdentidad);
+
+        foreach (var token in tokens)
+        {
+            var tokenAlfanumerico = NormalizarSoloAlfanumerico(token);
+            var coincideEnTexto = textosNormalizados.Any(texto => texto.Contains(token, StringComparison.Ordinal));
+            var coincideEnDoc = tokenAlfanumerico.Length > 0
+                && docSinSeparadores.Contains(tokenAlfanumerico, StringComparison.Ordinal);
+
+            if (!coincideEnTexto && !coincideEnDoc)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string NormalizarParaBusqueda(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
+        {
+            return string.Empty;
+        }
+
+        var descompuesto = texto.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(descompuesto.Length);
+        foreach (var c in descompuesto)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
+            {
+                sb.Append(char.ToLowerInvariant(c));
+            }
+        }
+        return sb.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    private static string NormalizarSoloAlfanumerico(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(texto.Length);
+        foreach (var c in texto)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                sb.Append(char.ToLowerInvariant(c));
+            }
+        }
+        return sb.ToString();
     }
 
     public async Task<ServiceResult<ClienteResponse>> GetByIdAsync(Guid id, Guid? soloClienteId = null)

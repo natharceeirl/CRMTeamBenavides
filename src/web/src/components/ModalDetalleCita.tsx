@@ -17,6 +17,7 @@ import {
 import { useVehiculos } from '../api/vehiculos'
 import { ESTADO_CITA, type CitaDetalleResponse, type EstadoCita } from '../api/tipos'
 import { AvisoError } from './AvisoError'
+import { CampoCliente } from './CampoCliente'
 import { EstadoCitaTag } from './EstadoCitaTag'
 import { HistorialEstados } from './HistorialEstados'
 import { fechaHoraConAnio } from '../utils/formato'
@@ -104,22 +105,26 @@ function ModalReprogramar({ cita, onCerrar }: Readonly<{ cita: CitaDetalleRespon
 }
 
 type CamposEditar = {
+  clienteId?: string
   vehiculoId?: string
   motivo: string
   observaciones?: string
 }
 
-/** Unidad, motivo y observaciones. La fecha va por Reprogramar, que la anota en el historial. */
+/** Cliente (si aún no tiene OS vinculada), unidad, motivo y observaciones. La fecha va por Reprogramar, que la anota en el historial. */
 function ModalEditar({ cita, onCerrar }: Readonly<{ cita: CitaDetalleResponse; onCerrar: () => void }>) {
   const [formulario] = Form.useForm<CamposEditar>()
   const { tienePermiso } = useSesion()
-  const unidades = useVehiculos(cita.clienteId, tienePermiso(PERMISOS.unidadesVer))
+  const puedeCambiarCliente = tienePermiso(PERMISOS.clientesVer) && !cita.ordenServicioId
+  const clienteElegido = Form.useWatch('clienteId', formulario) ?? cita.clienteId
+  const unidades = useVehiculos(clienteElegido, tienePermiso(PERMISOS.unidadesVer))
   const actualizar = useActualizarCita()
 
   const guardar = async (campos: CamposEditar) => {
     await actualizar.mutateAsync({
       id: cita.id,
       datos: {
+        clienteId: campos.clienteId ?? cita.clienteId,
         vehiculoId: campos.vehiculoId ?? null,
         fechaHoraProgramada: cita.fechaHoraProgramada,
         duracionMinutos: cita.duracionMinutos,
@@ -147,11 +152,32 @@ function ModalEditar({ cita, onCerrar }: Readonly<{ cita: CitaDetalleResponse; o
         requiredMark={false}
         onFinish={guardar}
         initialValues={{
+          clienteId: cita.clienteId,
           vehiculoId: cita.vehiculoId ?? undefined,
           motivo: cita.motivo,
           observaciones: cita.observaciones ?? '',
         }}
+        onValuesChange={(cambios: Partial<CamposEditar>) => {
+          if ('clienteId' in cambios) formulario.setFieldValue('vehiculoId', undefined)
+        }}
       >
+        {puedeCambiarCliente ? (
+          <CampoCliente
+            clienteInicial={{
+              id: cita.clienteId,
+              nombreCompleto: cita.clienteNombre,
+              numeroDocumento: cita.clienteDocumento,
+            }}
+            alRegistrar={() => formulario.setFieldValue('vehiculoId', undefined)}
+          />
+        ) : (
+          <Form.Item label="Cliente">
+            <Input
+              readOnly
+              value={cita.clienteDocumento ? `${cita.clienteNombre} · ${cita.clienteDocumento}` : cita.clienteNombre}
+            />
+          </Form.Item>
+        )}
         <Form.Item label="Unidad (opcional)" name="vehiculoId">
           <Select
             allowClear
@@ -250,6 +276,10 @@ export function ModalDetalleCita({ citaId, onCerrar }: Readonly<Props>) {
               <tr>
                 <td>Cliente</td>
                 <td>{datos.clienteNombre}</td>
+              </tr>
+              <tr>
+                <td>Documento</td>
+                <td>{datos.clienteDocumento ?? '—'}</td>
               </tr>
               <tr>
                 <td>Teléfono</td>

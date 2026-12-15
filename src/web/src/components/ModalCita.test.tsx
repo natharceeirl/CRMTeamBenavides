@@ -59,6 +59,59 @@ describe('nueva cita', () => {
     expect(await screen.findByText('Unidad (opcional)')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Registrar cliente nuevo' })).toBeNull()
   })
+
+  it('busca cliente por DNI parcial o completo, distingue homónimos y agenda sin duplicar clientes', async () => {
+    const usuario = userEvent.setup()
+    const todos = [
+      {
+        id: 'k-jose',
+        nombreCompleto: 'José Pérez López',
+        tipoDocumento: 'DNI',
+        numeroDocumento: '74829103',
+        documentoIdentidad: '74829103',
+      },
+      {
+        id: 'k-homonimo',
+        nombreCompleto: 'José Pérez Quispe',
+        tipoDocumento: 'DNI',
+        numeroDocumento: '41205589',
+        documentoIdentidad: '41205589',
+      },
+    ]
+    const { llamadas } = apiFalsa({
+      ...recepcion(),
+      'GET /clientes': (pedido) => {
+        const q = (pedido.url.searchParams.get('busqueda') ?? '').trim().toLowerCase()
+        if (!q) return todos
+        return todos.filter(
+          (c) => c.numeroDocumento.includes(q) || c.nombreCompleto.toLowerCase().includes(q),
+        )
+      },
+      'GET /vehiculos': () => [],
+      'POST /citas': () => ({ id: 'c2' }),
+    })
+
+    const manana = dayjs().add(1, 'day').hour(10).minute(0)
+    montar(<ModalCita abierto fechaInicial={manana} onCerrar={vi.fn()} />)
+
+    const selectorCliente = await screen.findByRole('combobox', { name: 'Cliente' })
+    await usuario.click(selectorCliente)
+    await usuario.type(selectorCliente, '7482')
+
+    // Muestra el cliente con DNI coincidente e identifica su documento; excluye el homónimo con otro DNI
+    const opcion = await screen.findByTitle('José Pérez López · DNI 74829103')
+    await usuario.click(opcion)
+
+    await usuario.type(screen.getByLabelText('Motivo'), 'Cambio de aceite')
+    await usuario.click(screen.getByRole('button', { name: 'Agendar' }))
+
+    await vi.waitFor(() => expect(llamadas.some((l) => l.metodo === 'POST' && l.ruta === '/citas')).toBe(true))
+    expect(llamadas.some((l) => l.metodo === 'GET' && l.ruta === '/clientes' && l.url.searchParams.get('busqueda') === '7482')).toBe(true)
+    expect(llamadas.some((l) => l.metodo === 'POST' && l.ruta === '/clientes')).toBe(false)
+
+    const cita = JSON.parse(String(llamadas.find((l) => l.metodo === 'POST' && l.ruta === '/citas')?.cuerpo))
+    expect(cita).toMatchObject({ clienteId: 'k-jose', motivo: 'Cambio de aceite' })
+  }, 15_000)
 })
 
 describe('unidad de la cita', () => {
