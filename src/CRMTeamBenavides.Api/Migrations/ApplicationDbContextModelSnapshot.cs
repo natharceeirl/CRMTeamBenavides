@@ -446,6 +446,10 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<string>("CodigoDescuentoSunat")
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
                     b.Property<string>("CodigoMotivoNota")
                         .HasMaxLength(2)
                         .HasColumnType("character varying(2)");
@@ -494,6 +498,10 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<decimal?>("FactorDescuentoSunat")
+                        .HasPrecision(10, 5)
+                        .HasColumnType("numeric(10,5)");
+
                     b.Property<DateTime>("FechaCreacion")
                         .HasColumnType("timestamp with time zone");
 
@@ -515,6 +523,24 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasMaxLength(3)
                         .HasColumnType("character varying(3)");
 
+                    b.Property<decimal>("MontoDescuentoBase")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasDefaultValue(0m);
+
+                    b.Property<decimal>("MontoDescuentoGlobal")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasDefaultValue(0m);
+
+                    b.Property<decimal>("MontoDescuentoIgv")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasDefaultValue(0m);
+
                     b.Property<decimal>("MontoIgv")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
@@ -522,6 +548,10 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Property<decimal?>("MontoNetoPendiente")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("MotivoDescuento")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<string>("MotivoNota")
                         .HasMaxLength(500)
@@ -568,6 +598,10 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasColumnType("numeric(12,2)");
 
                     b.Property<decimal>("SubtotalGravado")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<decimal?>("SubtotalGravadoBruto")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
 
@@ -3722,6 +3756,10 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Property<Guid>("ClienteId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CodigoDescuentoSunat")
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
                     b.Property<Guid?>("CreadoPorId")
                         .HasColumnType("uuid");
 
@@ -3730,11 +3768,18 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
 
+                    b.Property<Guid?>("DescuentoAplicadoPorId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Estado")
                         .HasColumnType("integer");
 
                     b.Property<int>("EstadoAprobacionGerencia")
                         .HasColumnType("integer");
+
+                    b.Property<decimal?>("FactorDescuentoSunat")
+                        .HasPrecision(10, 5)
+                        .HasColumnType("numeric(10,5)");
 
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("timestamp with time zone");
@@ -3745,21 +3790,50 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Property<DateTime>("FechaCreacion")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("FechaDescuento")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("FechaModificacion")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid?>("ModificadoPorId")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("MontoDescuento")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasDefaultValue(0m);
+
+                    b.Property<decimal>("MontoDescuentoBase")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasDefaultValue(0m);
+
+                    b.Property<decimal>("MontoDescuentoIgv")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasDefaultValue(0m);
+
                     b.Property<decimal>("MontoIgv")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("MotivoDescuento")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<string>("ObservacionesAprobacionGerencia")
                         .HasColumnType("text");
 
                     b.Property<Guid?>("OrdenServicioId")
                         .HasColumnType("uuid");
+
+                    b.Property<decimal?>("PorcentajeIgvDescuento")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
 
                     b.Property<bool>("ReportarAYamaha")
                         .ValueGeneratedOnAdd()
@@ -3778,9 +3852,20 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
 
+                    b.Property<decimal?>("SubtotalGravadoBruto")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
                     b.Property<decimal>("SubtotalInafecto")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("TipoDescuento")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Ninguno");
 
                     b.Property<decimal>("Total")
                         .HasPrecision(12, 2)
@@ -3789,9 +3874,15 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Property<Guid?>("UsuarioAprobacionGerenciaId")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal?>("ValorDescuento")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClienteId");
+
+                    b.HasIndex("DescuentoAplicadoPorId");
 
                     b.HasIndex("OrdenServicioId");
 
@@ -4676,6 +4767,11 @@ namespace CRMTeamBenavides.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Usuario", "DescuentoAplicadoPor")
+                        .WithMany()
+                        .HasForeignKey("DescuentoAplicadoPorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("CRMTeamBenavides.Domain.Entities.OrdenServicio", "OrdenServicio")
                         .WithMany("Ventas")
                         .HasForeignKey("OrdenServicioId")
@@ -4687,6 +4783,8 @@ namespace CRMTeamBenavides.Api.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Cliente");
+
+                    b.Navigation("DescuentoAplicadoPor");
 
                     b.Navigation("OrdenServicio");
 

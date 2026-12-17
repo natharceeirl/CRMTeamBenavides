@@ -429,6 +429,26 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
             entity.Property(v => v.MontoIgv).HasPrecision(12, 2);
             entity.Property(v => v.Total).HasPrecision(12, 2);
 
+            entity.Property(v => v.TipoDescuento)
+                .HasConversion<string>()
+                .HasMaxLength(20)
+                .HasDefaultValue(TipoDescuento.Ninguno)
+                .IsRequired();
+            entity.Property(v => v.ValorDescuento).HasPrecision(12, 2);
+            entity.Property(v => v.SubtotalGravadoBruto).HasPrecision(12, 2);
+            entity.Property(v => v.MontoDescuento).HasPrecision(12, 2).HasDefaultValue(0m).IsRequired();
+            entity.Property(v => v.MontoDescuentoBase).HasPrecision(12, 2).HasDefaultValue(0m).IsRequired();
+            entity.Property(v => v.MontoDescuentoIgv).HasPrecision(12, 2).HasDefaultValue(0m).IsRequired();
+            entity.Property(v => v.FactorDescuentoSunat).HasPrecision(10, 5);
+            entity.Property(v => v.PorcentajeIgvDescuento).HasPrecision(5, 2);
+            entity.Property(v => v.CodigoDescuentoSunat).HasMaxLength(2);
+            entity.Property(v => v.MotivoDescuento).HasMaxLength(500);
+
+            entity.HasOne(v => v.DescuentoAplicadoPor)
+                .WithMany()
+                .HasForeignKey(v => v.DescuentoAplicadoPorId)
+                .OnDelete(DeleteBehavior.SetNull);
+
             entity.HasOne(v => v.Cliente)
                 .WithMany()
                 .HasForeignKey(v => v.ClienteId)
@@ -480,6 +500,13 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
             entity.Property(c => c.PorcentajeIgv).HasPrecision(5, 2);
             entity.Property(c => c.MontoIgv).HasPrecision(12, 2);
             entity.Property(c => c.Total).HasPrecision(12, 2);
+            entity.Property(c => c.SubtotalGravadoBruto).HasPrecision(12, 2);
+            entity.Property(c => c.MontoDescuentoGlobal).HasPrecision(12, 2).HasDefaultValue(0m).IsRequired();
+            entity.Property(c => c.MontoDescuentoBase).HasPrecision(12, 2).HasDefaultValue(0m).IsRequired();
+            entity.Property(c => c.MontoDescuentoIgv).HasPrecision(12, 2).HasDefaultValue(0m).IsRequired();
+            entity.Property(c => c.FactorDescuentoSunat).HasPrecision(10, 5);
+            entity.Property(c => c.CodigoDescuentoSunat).HasMaxLength(2);
+            entity.Property(c => c.MotivoDescuento).HasMaxLength(500);
 
             entity.HasOne(c => c.OrdenServicio)
                 .WithMany(o => o.Comprobantes)

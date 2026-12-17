@@ -19,6 +19,17 @@ public enum EstadoVenta
 }
 
 /// <summary>
+/// Modalidad del descuento global aplicado sobre el total gravado de una venta o cotización
+/// (SUNAT Catálogo 53, código 02: afecta base imponible e IGV).
+/// </summary>
+public enum TipoDescuento
+{
+    Ninguno = 0,
+    MontoFijo = 1,
+    Porcentaje = 2
+}
+
+/// <summary>
 /// Catálogo tipado de métodos de pago aceptados en mostrador y taller.
 /// </summary>
 public class MetodoPago : BaseEntity
@@ -86,7 +97,7 @@ public class Venta : BaseEntity
     /// </summary>
     public bool ReportarAYamaha { get; set; }
 
-    // Desglose financiero tributario
+    // Desglose financiero tributario (valores netos tras aplicar descuento global cuando existe)
     public decimal SubtotalGravado { get; set; }
     public decimal SubtotalExonerado { get; set; }
     public decimal SubtotalInafecto { get; set; }
@@ -94,6 +105,29 @@ public class Venta : BaseEntity
     public decimal SubtotalGratuito { get; set; }
     public decimal MontoIgv { get; set; }
     public decimal Total { get; set; }
+
+    // --- Descuento global persistido (SUNAT Catálogo 53 código 02: afecta solo base gravada e IGV) ---
+    public TipoDescuento TipoDescuento { get; set; } = TipoDescuento.Ninguno;
+    /// <summary>Valor ingresado por Gerencia: soles (con IGV incluido) en MontoFijo, o porcentaje (0-100) en Porcentaje.</summary>
+    public decimal? ValorDescuento { get; set; }
+    /// <summary>Base gravada antes del descuento (BaseAmount en UBL 2.1). Nulo cuando no hay descuento.</summary>
+    public decimal? SubtotalGravadoBruto { get; set; }
+    /// <summary>Importe efectivo descontado del total (con IGV incluido).</summary>
+    public decimal MontoDescuento { get; set; }
+    /// <summary>Porción del descuento que reduce la base imponible gravada (sin IGV; Amount en UBL 2.1).</summary>
+    public decimal MontoDescuentoBase { get; set; }
+    /// <summary>Porción del descuento correspondiente al IGV.</summary>
+    public decimal MontoDescuentoIgv { get; set; }
+    /// <summary>Factor proporcional sin IGV (MultiplierFactorNumeric en UBL 2.1, 5 decimales).</summary>
+    public decimal? FactorDescuentoSunat { get; set; }
+    /// <summary>Tasa de IGV vigente al calcular el descuento, congelada para proteger registros históricos.</summary>
+    public decimal? PorcentajeIgvDescuento { get; set; }
+    /// <summary>Código del Catálogo 53 de SUNAT ("02") cuando hay descuento activo.</summary>
+    public string? CodigoDescuentoSunat { get; set; }
+    public string? MotivoDescuento { get; set; }
+    public Guid? DescuentoAplicadoPorId { get; set; }
+    public Usuario? DescuentoAplicadoPor { get; set; }
+    public DateTime? FechaDescuento { get; set; }
 
     // Aprobación de Gerencia para modificación de precios
     public EstadoAprobacionGerencia EstadoAprobacionGerencia { get; set; } = EstadoAprobacionGerencia.NoAplica;
@@ -171,6 +205,15 @@ public class Comprobante : BaseEntity
     public decimal PorcentajeIgv { get; set; }
     public decimal MontoIgv { get; set; }
     public decimal Total { get; set; }
+
+    // --- Descuento global congelado al emitir el comprobante (para refirmar UBL 2.1 de forma determinista) ---
+    public decimal? SubtotalGravadoBruto { get; set; }
+    public decimal MontoDescuentoGlobal { get; set; }
+    public decimal MontoDescuentoBase { get; set; }
+    public decimal MontoDescuentoIgv { get; set; }
+    public decimal? FactorDescuentoSunat { get; set; }
+    public string? CodigoDescuentoSunat { get; set; }
+    public string? MotivoDescuento { get; set; }
 
     public string? MetodoPagoPrincipal { get; set; }
     public string? Observaciones { get; set; }
