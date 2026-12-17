@@ -7,7 +7,10 @@ public record CreateVentaRequest(
     Guid? OrdenServicioId = null,
     List<CreateDetalleVentaRequest>? Detalles = null,
     bool EsCotizacion = false,
-    bool ReportarAYamaha = false);
+    bool ReportarAYamaha = false,
+    TipoDescuento? TipoDescuento = null,
+    decimal? ValorDescuento = null,
+    string? MotivoDescuento = null);
 
 public record CreateDetalleVentaRequest(
     Guid ProductoId,
@@ -21,7 +24,16 @@ public record CreateDetalleVentaRequest(
 public record ActualizarVentaRequest(
     List<CreateDetalleVentaRequest> Detalles,
     string? Observaciones = null,
-    bool? ReportarAYamaha = null);
+    bool? ReportarAYamaha = null,
+    // Nulo = conservar el descuento global actual de la venta/cotización; Ninguno = quitarlo.
+    TipoDescuento? TipoDescuento = null,
+    decimal? ValorDescuento = null,
+    string? MotivoDescuento = null);
+
+public record AplicarDescuentoVentaRequest(
+    TipoDescuento TipoDescuento,
+    decimal? ValorDescuento = null,
+    string? MotivoDescuento = null);
 
 public record ActualizarReportarYamahaRequest(
     bool ReportarAYamaha);
@@ -56,7 +68,21 @@ public record VentaResponse(
     bool ReportarAYamaha = false,
     bool Declarada = false,
     // Ajuste de cuentas por cobrar por notas (+ND / −NC); no altera el Total ni las cuotas.
-    decimal AjusteNotas = 0m);
+    decimal AjusteNotas = 0m,
+    // Descuento global persistido (SUNAT Catálogo 53 código 02: afecta solo base gravada e IGV).
+    decimal SubtotalBruto = 0m,
+    decimal? SubtotalGravadoBruto = null,
+    string TipoDescuento = "Ninguno",
+    int TipoDescuentoId = 0,
+    decimal? ValorDescuento = null,
+    decimal MontoDescuento = 0m,
+    decimal MontoDescuentoBase = 0m,
+    decimal MontoDescuentoIgv = 0m,
+    string? CodigoDescuentoSunat = null,
+    string? MotivoDescuento = null,
+    Guid? DescuentoAplicadoPorId = null,
+    string? DescuentoAplicadoPorNombre = null,
+    DateTime? FechaDescuento = null);
 
 public record VentaDetalleResponse(
     Guid Id,
@@ -89,7 +115,23 @@ public record VentaDetalleResponse(
     bool ReportarAYamaha = false,
     bool Declarada = false,
     // Ajuste de cuentas por cobrar por notas (+ND / −NC); no altera el Total ni las cuotas.
-    decimal AjusteNotas = 0m);
+    decimal AjusteNotas = 0m,
+    // Descuento global persistido (SUNAT Catálogo 53 código 02: afecta solo base gravada e IGV).
+    decimal SubtotalBruto = 0m,
+    decimal? SubtotalGravadoBruto = null,
+    string TipoDescuento = "Ninguno",
+    int TipoDescuentoId = 0,
+    decimal? ValorDescuento = null,
+    decimal MontoDescuento = 0m,
+    decimal MontoDescuentoBase = 0m,
+    decimal MontoDescuentoIgv = 0m,
+    decimal? FactorDescuentoSunat = null,
+    decimal? PorcentajeIgvDescuento = null,
+    string? CodigoDescuentoSunat = null,
+    string? MotivoDescuento = null,
+    Guid? DescuentoAplicadoPorId = null,
+    string? DescuentoAplicadoPorNombre = null,
+    DateTime? FechaDescuento = null);
 
 public record DetalleVentaResponse(
     Guid Id,
@@ -146,7 +188,14 @@ public record ComprobanteResponse(
     string? DetraccionMedioPagoCodigo = null,
     string? CodigoTipoOperacion = null,
     decimal? MontoNetoPendiente = null,
-    IReadOnlyList<CuotaComprobanteResponse>? Cuotas = null);
+    IReadOnlyList<CuotaComprobanteResponse>? Cuotas = null,
+    decimal? SubtotalGravadoBruto = null,
+    decimal MontoDescuentoGlobal = 0m,
+    decimal MontoDescuentoBase = 0m,
+    decimal MontoDescuentoIgv = 0m,
+    decimal? FactorDescuentoSunat = null,
+    string? CodigoDescuentoSunat = null,
+    string? MotivoDescuento = null);
 
 public record CuotaComprobanteResponse(int Numero, decimal Monto, DateOnly FechaVencimiento);
 

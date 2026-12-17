@@ -33,7 +33,11 @@ public record VentaReporteResponse(
     string Estado,
     int EstadoId,
     DateTime Fecha,
-    decimal Total);
+    decimal Total,
+    decimal SubtotalBruto = 0m,
+    decimal MontoDescuento = 0m,
+    string TipoDescuento = "Ninguno",
+    string? MotivoDescuento = null);
 
 // --- Stock Bajo ---
 
@@ -54,7 +58,8 @@ public record RentabilidadResumenResponse(
     decimal IngresosTotalesSinIgv,
     decimal CostoTotalHistorico,
     decimal UtilidadBrutaTotal,
-    decimal MargenPorcentualGlobal);
+    decimal MargenPorcentualGlobal,
+    decimal DescuentosTotalesSinIgv = 0m);
 
 public record RentabilidadPorTipoItemResponse(
     string TipoItem,

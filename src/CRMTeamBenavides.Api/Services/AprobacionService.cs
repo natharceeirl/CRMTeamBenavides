@@ -342,12 +342,22 @@ public class AprobacionService : IAprobacionService
                     linea.FechaModificacion = DateTime.UtcNow;
                 }
 
-                venta.SubtotalGravado = venta.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Gravado).Sum(d => d.SubtotalGravado);
-                venta.SubtotalExonerado = venta.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Exonerado).Sum(d => d.Total);
-                venta.SubtotalInafecto = venta.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Inafecto).Sum(d => d.Total);
-                venta.SubtotalGratuito = venta.Detalles.Sum(d => d.ValorReferencial);
-                venta.MontoIgv = venta.Detalles.Sum(d => d.MontoIgv);
-                venta.Total = decimal.Round(venta.SubtotalGravado + venta.SubtotalExonerado + venta.SubtotalInafecto + venta.MontoIgv, 2, MidpointRounding.AwayFromZero);
+                var brutosVenta = TotalesBrutosVenta.DesdeDetalles(venta.Detalles, igv);
+                var solicitudDescuento = venta.TipoDescuento != TipoDescuento.Ninguno && !string.IsNullOrWhiteSpace(venta.MotivoDescuento)
+                    ? new SolicitudDescuentoGlobal(venta.TipoDescuento, venta.ValorDescuento, venta.MotivoDescuento)
+                    : SolicitudDescuentoGlobal.Ninguno;
+                var calculoVenta = DescuentoGlobalCalculator.Calcular(brutosVenta, solicitudDescuento);
+                if (calculoVenta.IsSuccess)
+                {
+                    DescuentoGlobalCalculator.AplicarAVenta(venta, calculoVenta.Data!, usuarioId: null, DateTime.UtcNow, actualizarAuditoria: false);
+                }
+                else
+                {
+                    // Si al restablecer precios el descuento fijo previo dejó de ser válido (p. ej. supera la nueva base gravada),
+                    // se dejan los totales brutos y se retira el descuento incompatible.
+                    var sinDescuento = DescuentoGlobalCalculator.Calcular(brutosVenta, SolicitudDescuentoGlobal.Ninguno).Data!;
+                    DescuentoGlobalCalculator.AplicarAVenta(venta, sinDescuento, usuarioId: null, DateTime.UtcNow, actualizarAuditoria: false);
+                }
                 return true;
             }
 

@@ -168,6 +168,7 @@ public static class VentaEndpoints
                 ServiceResultStatus.Success => Results.Created($"/api/ventas/{result.Data!.Id}", result.Data),
                 ServiceResultStatus.ValidationError => Results.BadRequest(new { error = result.Error }),
                 ServiceResultStatus.Conflict => Results.Conflict(new { error = result.Error }),
+                ServiceResultStatus.Forbidden => Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status403Forbidden),
                 _ => Results.Problem()
             };
         })
@@ -258,6 +259,43 @@ public static class VentaEndpoints
         })
         .RequireAuthorization(PermisosDefinidos.VentasCrear)
         .WithName("ActualizarReportarYamahaVenta");
+
+        group.MapPatch("/{id:guid}/descuento", async (
+            Guid id,
+            AplicarDescuentoVentaRequest request,
+            ClaimsPrincipal user,
+            IVentaService service,
+            ApplicationDbContext dbContext) =>
+        {
+            var isolation = await UserIsolationHelper.ResolverContextoAsync(user, dbContext);
+            if (isolation.DebeDenegarAcceso)
+            {
+                return Results.Forbid();
+            }
+
+            var puedeAplicarDescuentos = await PuedeAplicarDescuentosAsync(user, dbContext);
+            if (!puedeAplicarDescuentos)
+            {
+                return Results.Json(
+                    new { error = "No tiene permisos para aplicar ni modificar descuentos globales." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            var usuarioId = ObtenerUsuarioId(user);
+            var roles = user.FindAll(ClaimTypes.Role).Select(c => c.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var result = await service.AplicarDescuentoAsync(
+                id, request, puedeAplicarDescuentos, isolation.SoloClienteId, usuarioId, roles);
+            return result.Status switch
+            {
+                ServiceResultStatus.Success => Results.Ok(result.Data),
+                ServiceResultStatus.NotFound => Results.NotFound(),
+                ServiceResultStatus.ValidationError => Results.BadRequest(new { error = result.Error }),
+                ServiceResultStatus.Forbidden => Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status403Forbidden),
+                _ => Results.Problem()
+            };
+        })
+        .RequireAuthorization(PermisosDefinidos.DescuentosAplicar)
+        .WithName("AplicarDescuentoVenta");
 
         group.MapPut("/{id:guid}/confirmar", async (
             Guid id,

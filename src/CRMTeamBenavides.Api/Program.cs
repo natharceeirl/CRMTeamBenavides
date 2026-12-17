@@ -234,6 +234,12 @@ builder.Services.AddScoped<IOrdenServicioService, OrdenServicioService>();
 builder.Services.AddScoped<ICategoriaProductoService, CategoriaProductoService>();
 builder.Services.AddScoped<IInventarioService, InventarioService>();
 builder.Services.AddScoped<MotosService>();
+builder.Services.AddSingleton<IPoliticaDescuentos>(sp =>
+{
+    var opciones = builder.Configuration.GetSection(PoliticaDescuentosOptions.Seccion).Get<PoliticaDescuentosOptions>()
+        ?? new PoliticaDescuentosOptions();
+    return new PoliticaDescuentosPorDefecto(opciones);
+});
 builder.Services.AddScoped<IVentaService, VentaService>();
 builder.Services.AddScoped<ISerieComprobanteService, SerieComprobanteService>();
 

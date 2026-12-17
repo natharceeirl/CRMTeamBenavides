@@ -34,6 +34,14 @@ public interface IVentaService
         bool declarada,
         Guid? usuarioId = null);
 
+    Task<ServiceResult<VentaDetalleResponse>> AplicarDescuentoAsync(
+        Guid id,
+        AplicarDescuentoVentaRequest request,
+        bool puedeAplicarDescuentos = false,
+        Guid? soloClienteId = null,
+        Guid? usuarioId = null,
+        IReadOnlyCollection<string>? roles = null);
+
     Task<ServiceResult<VentaDetalleResponse>> ConfirmarCotizacionAsync(Guid id, Guid? soloClienteId = null);
     Task<ServiceResult<VentaDetalleResponse>> AnularAsync(Guid id, Guid? usuarioId = null);
     Task<ServiceResult<ComprobanteResponse>> GetComprobanteAsync(Guid ventaId, Guid? soloClienteId = null);

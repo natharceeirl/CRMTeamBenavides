@@ -18,6 +18,8 @@ export const comprobanteFacturacion = (cambios: Partial<ComprobanteResponse> = {
   sunatDescripcion: 'Aceptado por SUNAT', condicionPago: 'Contado', tieneDetraccion: false,
   detraccionMonto: null, detraccionPorcentaje: null, detraccionCuentaBanco: null,
   detraccionMedioPagoCodigo: null, codigoTipoOperacion: null, montoNetoPendiente: null, cuotas: null,
+  subtotalGravadoBruto: null, montoDescuentoGlobal: 0, montoDescuentoBase: 0, montoDescuentoIgv: 0,
+  factorDescuentoSunat: null, codigoDescuentoSunat: null, motivoDescuento: null,
   ...cambios,
 })
 
@@ -29,6 +31,10 @@ export const ventaFacturacion = (cambios: Partial<VentaDetalleResponse> = {}): V
   totalPagado: 0, saldo: 944, estadoPago: 'Pendiente', pagos: [], estadoComprobante: 'Pendiente',
   estadoAprobacionGerenciaId: 0, estadoAprobacionGerencia: 'NoAplica', numeroOrdenServicio: null,
   subtotalGratuito: 0, reportarAYamaha: false, declarada: false, ajusteNotas: 0,
+  subtotalBruto: 944, subtotalGravadoBruto: null, tipoDescuento: 'Ninguno', tipoDescuentoId: 0,
+  valorDescuento: null, montoDescuento: 0, montoDescuentoBase: 0, montoDescuentoIgv: 0,
+  factorDescuentoSunat: null, porcentajeIgvDescuento: null, codigoDescuentoSunat: null,
+  motivoDescuento: null, descuentoAplicadoPorId: null, descuentoAplicadoPorNombre: null, fechaDescuento: null,
   ...cambios,
 })
 

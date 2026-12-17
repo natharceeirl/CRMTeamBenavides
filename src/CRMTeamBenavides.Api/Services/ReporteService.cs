@@ -126,18 +126,38 @@ public class ReporteService : IReporteService
             query = query.Where(v => v.ClienteId == clienteId.Value);
 
         // Proyección SQL única — sin N+1
-        return await query
+        var filas = await query
             .OrderByDescending(v => v.Fecha)
+            .Select(v => new
+            {
+                v.Id,
+                v.ClienteId,
+                ClienteNombre = v.Cliente.NombreCompleto,
+                v.OrdenServicioId,
+                v.Estado,
+                v.Fecha,
+                v.Total,
+                v.MontoDescuento,
+                v.TipoDescuento,
+                v.MotivoDescuento
+            })
+            .ToListAsync();
+
+        return filas
             .Select(v => new VentaReporteResponse(
                 v.Id,
                 v.ClienteId,
-                v.Cliente.NombreCompleto,
+                v.ClienteNombre,
                 v.OrdenServicioId,
                 v.Estado.ToString(),
                 (int)v.Estado,
                 v.Fecha,
-                v.Total))
-            .ToListAsync();
+                v.Total,
+                SubtotalBruto: TotalesBrutosVenta.Redondear(v.Total + v.MontoDescuento),
+                MontoDescuento: v.MontoDescuento,
+                TipoDescuento: v.TipoDescuento.ToString(),
+                MotivoDescuento: v.MotivoDescuento))
+            .ToList();
     }
 
     // ------------------------------------------------------------------
@@ -207,31 +227,43 @@ public class ReporteService : IReporteService
         }
 
         var todasLineas = ventas
-            .SelectMany(v => v.Detalles
-                .Where(d => !productoId.HasValue || d.ProductoId == productoId.Value)
-                .Select(d => new
-                {
-                    Venta = v,
-                    Detalle = d,
-                    // Una línea gratuita no es ingreso: queda solo su costo.
-                    IngresoNeto = Math.Round(AfectacionIgv.IngresoSinIgv(d.TipoAfectacionIgv, d.Cantidad, d.PrecioUnitario), 2),
-                    CostoHistorico = Math.Round(d.Cantidad * d.CostoUnitarioHistorico, 2)
-                }))
+            .SelectMany(v =>
+            {
+                var descuentosPorLinea = DescuentoGlobalCalculator.ProrratearDescuentoBasePorLinea(v.Detalles, v.MontoDescuentoBase);
+                return v.Detalles
+                    .Where(d => !productoId.HasValue || d.ProductoId == productoId.Value)
+                    .Select(d =>
+                    {
+                        var descuentoLinea = descuentosPorLinea.GetValueOrDefault(d.Id, 0m);
+                        var ingresoBruto = AfectacionIgv.IngresoSinIgv(d.TipoAfectacionIgv, d.Cantidad, d.PrecioUnitario);
+                        return new
+                        {
+                            Venta = v,
+                            Detalle = d,
+                            DescuentoSinIgv = descuentoLinea,
+                            // Una línea gratuita no es ingreso: queda solo su costo. En gravadas se descuenta su parte proporcional del descuento global (código 02).
+                            IngresoNeto = Math.Round(Math.Max(0m, ingresoBruto - descuentoLinea), 2, MidpointRounding.AwayFromZero),
+                            CostoHistorico = Math.Round(d.Cantidad * d.CostoUnitarioHistorico, 2, MidpointRounding.AwayFromZero)
+                        };
+                    });
+            })
             .ToList();
 
         // 1. Resumen Global
-        var ingresosTotalesSinIgv = Math.Round(todasLineas.Sum(l => l.IngresoNeto), 2);
-        var costoTotalHistorico = Math.Round(todasLineas.Sum(l => l.CostoHistorico), 2);
-        var utilidadBrutaTotal = Math.Round(ingresosTotalesSinIgv - costoTotalHistorico, 2);
+        var ingresosTotalesSinIgv = Math.Round(todasLineas.Sum(l => l.IngresoNeto), 2, MidpointRounding.AwayFromZero);
+        var descuentosTotalesSinIgv = Math.Round(todasLineas.Sum(l => l.DescuentoSinIgv), 2, MidpointRounding.AwayFromZero);
+        var costoTotalHistorico = Math.Round(todasLineas.Sum(l => l.CostoHistorico), 2, MidpointRounding.AwayFromZero);
+        var utilidadBrutaTotal = Math.Round(ingresosTotalesSinIgv - costoTotalHistorico, 2, MidpointRounding.AwayFromZero);
         var margenGlobal = ingresosTotalesSinIgv > 0
-            ? Math.Round((utilidadBrutaTotal / ingresosTotalesSinIgv) * 100m, 2)
+            ? Math.Round((utilidadBrutaTotal / ingresosTotalesSinIgv) * 100m, 2, MidpointRounding.AwayFromZero)
             : 0m;
 
         var resumen = new RentabilidadResumenResponse(
             ingresosTotalesSinIgv,
             costoTotalHistorico,
             utilidadBrutaTotal,
-            margenGlobal);
+            margenGlobal,
+            descuentosTotalesSinIgv);
 
         // 2. Desglose por Tipo de Ítem (Repuesto, Servicio, ManoDeObra, Terceros)
         var tiposEnum = new[]
@@ -356,10 +388,11 @@ public class ReporteService : IReporteService
 
             if (incluirFinanciero)
             {
-                var ingresoSinIgv = v.Detalles.Sum(d => AfectacionIgv.IngresoSinIgv(d.TipoAfectacionIgv, d.Cantidad, d.PrecioUnitario));
+                var ingresoBrutoSinIgv = v.Detalles.Sum(d => AfectacionIgv.IngresoSinIgv(d.TipoAfectacionIgv, d.Cantidad, d.PrecioUnitario));
+                var ingresoSinIgv = Math.Max(0m, ingresoBrutoSinIgv - v.MontoDescuentoBase);
                 costoTotal = v.Detalles.Sum(d => d.Cantidad * d.CostoUnitarioHistorico);
                 utilidad = ingresoSinIgv - costoTotal.Value;
-                margen = ingresoSinIgv > 0 ? Math.Round((utilidad.Value / ingresoSinIgv) * 100m, 2) : 0m;
+                margen = ingresoSinIgv > 0 ? Math.Round((utilidad.Value / ingresoSinIgv) * 100m, 2, MidpointRounding.AwayFromZero) : 0m;
             }
 
             return new VentaExcelDto(
@@ -376,7 +409,10 @@ public class ReporteService : IReporteService
                 Saldo: saldo,
                 CostoTotal: costoTotal,
                 Utilidad: utilidad,
-                MargenPorcentaje: margen
+                MargenPorcentaje: margen,
+                SubtotalBruto: TotalesBrutosVenta.Redondear(v.Total + v.MontoDescuento),
+                MontoDescuento: v.MontoDescuento,
+                MotivoDescuento: v.MotivoDescuento
             );
         }).ToList();
 

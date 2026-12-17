@@ -274,6 +274,8 @@ public class ExportacionExcelService : IExportacionExcelService
             "Estado Comprobante",
             "Declarada",
             "Cant. Ítems",
+            "Subtotal (S/)",
+            "Descuento (S/)",
             "Total (S/)",
             "Total Pagado (S/)",
             "Saldo (S/)"
@@ -311,29 +313,37 @@ public class ExportacionExcelService : IExportacionExcelService
             ws.Cell(row, 7).Value = v.Declarada;
             ws.Cell(row, 8).Value = v.CantidadItems;
 
-            var cTotal = ws.Cell(row, 9);
+            var cSubtotal = ws.Cell(row, 9);
+            cSubtotal.Value = v.SubtotalBruto ?? (v.Total + v.MontoDescuento);
+            cSubtotal.Style.NumberFormat.Format = "S/ #,##0.00";
+
+            var cDescuento = ws.Cell(row, 10);
+            cDescuento.Value = v.MontoDescuento;
+            cDescuento.Style.NumberFormat.Format = "S/ #,##0.00";
+
+            var cTotal = ws.Cell(row, 11);
             cTotal.Value = v.Total;
             cTotal.Style.NumberFormat.Format = "S/ #,##0.00";
 
-            var cPagado = ws.Cell(row, 10);
+            var cPagado = ws.Cell(row, 12);
             cPagado.Value = v.TotalPagado;
             cPagado.Style.NumberFormat.Format = "S/ #,##0.00";
 
-            var cSaldo = ws.Cell(row, 11);
+            var cSaldo = ws.Cell(row, 13);
             cSaldo.Value = v.Saldo;
             cSaldo.Style.NumberFormat.Format = "S/ #,##0.00";
 
             if (incluirFinanciero)
             {
-                var cCosto = ws.Cell(row, 12);
+                var cCosto = ws.Cell(row, 14);
                 cCosto.Value = v.CostoTotal ?? 0m;
                 cCosto.Style.NumberFormat.Format = "S/ #,##0.00";
 
-                var cUtilidad = ws.Cell(row, 13);
+                var cUtilidad = ws.Cell(row, 15);
                 cUtilidad.Value = v.Utilidad ?? 0m;
                 cUtilidad.Style.NumberFormat.Format = "S/ #,##0.00";
 
-                var cMargen = ws.Cell(row, 14);
+                var cMargen = ws.Cell(row, 16);
                 cMargen.Value = (v.MargenPorcentaje ?? 0m) / 100m;
                 cMargen.Style.NumberFormat.Format = "0.00%";
             }

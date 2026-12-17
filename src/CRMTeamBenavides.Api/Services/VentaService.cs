@@ -8,16 +8,25 @@ namespace CRMTeamBenavides.Api.Services;
 
 public class VentaService : IVentaService
 {
+    private const string MensajeSinPermisoDescuento =
+        "No tiene permisos para aplicar ni modificar descuentos globales.";
+
     private readonly ApplicationDbContext _context;
     private readonly IAuditoriaService _auditoriaService;
     private readonly IRegistroComprobanteElectronico? _registroElectronico;
+    private readonly IPoliticaDescuentos _politicaDescuentos;
 
     /// <param name="registroElectronico">El facturador: sin él (pruebas antiguas) el registro es solo interno.</param>
-    public VentaService(ApplicationDbContext context, IAuditoriaService auditoriaService, IRegistroComprobanteElectronico? registroElectronico = null)
+    public VentaService(
+        ApplicationDbContext context,
+        IAuditoriaService auditoriaService,
+        IRegistroComprobanteElectronico? registroElectronico = null,
+        IPoliticaDescuentos? politicaDescuentos = null)
     {
         _context = context;
         _auditoriaService = auditoriaService;
         _registroElectronico = registroElectronico;
+        _politicaDescuentos = politicaDescuentos ?? PoliticaDescuentosPorDefecto.Instancia;
     }
 
     public async Task<List<VentaResponse>> GetAllAsync(FiltrosVentas filtros, Guid? soloClienteId = null)
@@ -28,6 +37,7 @@ public class VentaService : IVentaService
             .Include(v => v.Detalles)
             .Include(v => v.Pagos)
             .Include(v => v.Comprobante)
+            .Include(v => v.DescuentoAplicadoPor)
             .Where(v => v.Activo);
 
         // El cliente ve solo sus ventas, pida el filtro que pida.
@@ -78,7 +88,20 @@ public class VentaService : IVentaService
                 v.SubtotalGratuito,
                 v.ReportarAYamaha,
                 v.Declarada,
-                AjusteNotas: ajusteNotas);
+                AjusteNotas: ajusteNotas,
+                SubtotalBruto: TotalesBrutosVenta.Redondear(v.Total + v.MontoDescuento),
+                SubtotalGravadoBruto: v.SubtotalGravadoBruto,
+                TipoDescuento: v.TipoDescuento.ToString(),
+                TipoDescuentoId: (int)v.TipoDescuento,
+                ValorDescuento: v.ValorDescuento,
+                MontoDescuento: v.MontoDescuento,
+                MontoDescuentoBase: v.MontoDescuentoBase,
+                MontoDescuentoIgv: v.MontoDescuentoIgv,
+                CodigoDescuentoSunat: v.CodigoDescuentoSunat,
+                MotivoDescuento: v.MotivoDescuento,
+                DescuentoAplicadoPorId: v.DescuentoAplicadoPorId,
+                DescuentoAplicadoPorNombre: v.DescuentoAplicadoPor?.NombreCompleto,
+                FechaDescuento: v.FechaDescuento);
         }).ToList();
     }
 
@@ -87,6 +110,7 @@ public class VentaService : IVentaService
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
             .Include(v => v.OrdenServicio)
+            .Include(v => v.DescuentoAplicadoPor)
             .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
@@ -148,6 +172,15 @@ public class VentaService : IVentaService
             return ServiceResult<VentaDetalleResponse>.Invalid("La afectación de IGV no es válida.");
         }
 
+        var resolucionDescuento = ResolverSolicitudDescuentoCreacion(request, puedeAplicarDescuentos);
+        if (!resolucionDescuento.IsSuccess)
+        {
+            return resolucionDescuento.Status == ServiceResultStatus.Forbidden
+                ? ServiceResult<VentaDetalleResponse>.Forbidden(resolucionDescuento.Error!)
+                : ServiceResult<VentaDetalleResponse>.Invalid(resolucionDescuento.Error!);
+        }
+        var solicitudDescuentoCrear = resolucionDescuento.Data;
+
         var cliente = await _context.Clientes
             .FirstOrDefaultAsync(c => c.Id == request.ClienteId && c.Activo);
 
@@ -168,8 +201,11 @@ public class VentaService : IVentaService
             // La orden se bloquea mientras se liquida: dos liquidaciones simultáneas
             // no deben pasar las dos el control de venta vigente.
             await using var transaccionOs = await _context.Database.BeginTransactionAsync();
-            await _context.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT \"Id\" FROM \"OrdenesServicio\" WHERE \"Id\" = {request.OrdenServicioId.Value} FOR UPDATE");
+            if (_context.Database.IsRelational())
+            {
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT \"Id\" FROM \"OrdenesServicio\" WHERE \"Id\" = {request.OrdenServicioId.Value} FOR UPDATE");
+            }
 
             var ordenServicio = await _context.OrdenesServicio
                 .Include(o => o.Detalles.Where(d => d.Activo))
@@ -259,12 +295,14 @@ public class VentaService : IVentaService
                     _context.DetallesVenta.Add(itemVenta);
                 }
 
-                ventaOs.SubtotalGravado   = ordenServicio.SubtotalGravado;
-                ventaOs.SubtotalExonerado = ordenServicio.SubtotalExonerado;
-                ventaOs.SubtotalInafecto  = ordenServicio.SubtotalInafecto;
-                ventaOs.SubtotalGratuito  = ordenServicio.SubtotalGratuito;
-                ventaOs.MontoIgv          = ordenServicio.MontoIgv;
-                ventaOs.Total             = ordenServicio.Total;
+                var brutosOs = TotalesBrutosVenta.DesdeDetalles(ventaOs.Detalles, porcentajeIgv);
+                var calculoOs = DescuentoGlobalCalculator.Calcular(brutosOs, solicitudDescuentoCrear, _politicaDescuentos);
+                if (!calculoOs.IsSuccess)
+                {
+                    await transaccionOs.RollbackAsync();
+                    return ServiceResult<VentaDetalleResponse>.Invalid(calculoOs.Error!);
+                }
+                DescuentoGlobalCalculator.AplicarAVenta(ventaOs, calculoOs.Data!, usuarioId, DateTime.UtcNow, actualizarAuditoria: calculoOs.Data!.TieneDescuento);
             }
             else
             {
@@ -326,12 +364,14 @@ public class VentaService : IVentaService
                     _context.DetallesVenta.Add(detVenta);
                 }
 
-                ventaOs.SubtotalGravado   = ventaOs.Detalles.Sum(d => d.SubtotalGravado);
-                ventaOs.SubtotalExonerado = ventaOs.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Exonerado).Sum(d => d.Cantidad * d.PrecioUnitario);
-                ventaOs.SubtotalInafecto  = ventaOs.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Inafecto).Sum(d => d.Cantidad * d.PrecioUnitario);
-                ventaOs.SubtotalGratuito  = ventaOs.Detalles.Sum(d => d.ValorReferencial);
-                ventaOs.MontoIgv          = ventaOs.Detalles.Sum(d => d.MontoIgv);
-                ventaOs.Total             = ventaOs.SubtotalGravado + ventaOs.SubtotalExonerado + ventaOs.SubtotalInafecto + ventaOs.MontoIgv;
+                var brutosOsManual = TotalesBrutosVenta.DesdeDetalles(ventaOs.Detalles, porcentajeIgv);
+                var calculoOsManual = DescuentoGlobalCalculator.Calcular(brutosOsManual, solicitudDescuentoCrear, _politicaDescuentos);
+                if (!calculoOsManual.IsSuccess)
+                {
+                    await transaccionOs.RollbackAsync();
+                    return ServiceResult<VentaDetalleResponse>.Invalid(calculoOsManual.Error!);
+                }
+                DescuentoGlobalCalculator.AplicarAVenta(ventaOs, calculoOsManual.Data!, usuarioId, DateTime.UtcNow, actualizarAuditoria: calculoOsManual.Data!.TieneDescuento);
             }
 
             if (requiereAprobacionOs)
@@ -359,8 +399,17 @@ public class VentaService : IVentaService
             }
 
             // CRÍTICO: NO descontar stock de nuevo. Los repuestos ya fueron descontados al agregarse a la OS.
-            // Vinculamos los pagos/anticipos ya existentes en la OS a esta Venta
-            foreach (var pagoOs in ordenServicio.Pagos.Where(p => p.Activo && p.VentaId == null))
+            // Vinculamos los pagos/anticipos ya existentes en la OS a esta Venta y verificamos que el descuento no deje saldo negativo.
+            var pagosOsDisponibles = ordenServicio.Pagos.Where(p => p.Activo && p.VentaId == null).ToList();
+            var totalPagadoOs = TotalesBrutosVenta.Redondear(pagosOsDisponibles.Sum(p => p.Monto));
+            if (ventaOs.MontoDescuento > 0m && ventaOs.Total < totalPagadoOs)
+            {
+                await transaccionOs.RollbackAsync();
+                return ServiceResult<VentaDetalleResponse>.Invalid(
+                    $"El total con descuento (S/ {ventaOs.Total:0.00}) no puede ser menor a los adelantos ya registrados en la orden (S/ {totalPagadoOs:0.00}).");
+            }
+
+            foreach (var pagoOs in pagosOsDisponibles)
             {
                 pagoOs.VentaId = ventaOs.Id;
                 pagoOs.FechaModificacion = DateTime.UtcNow;
@@ -383,8 +432,16 @@ public class VentaService : IVentaService
                     ClienteId = ventaOs.ClienteId,
                     Total = ventaOs.Total,
                     SubtotalGravado = ventaOs.SubtotalGravado,
+                    MontoDescuento = ventaOs.MontoDescuento,
+                    TipoDescuento = ventaOs.TipoDescuento.ToString(),
                     Estado = ventaOs.Estado.ToString()
                 });
+
+            if (ventaOs.MontoDescuento > 0m)
+            {
+                await RegistrarAuditoriaDescuentoAsync(ventaOs.Id, usuarioId, null, ventaOs);
+                await CargarUsuarioDescuentoSiFaltaAsync(ventaOs);
+            }
 
             return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(ventaOs));
         }
@@ -501,12 +558,13 @@ public class VentaService : IVentaService
                 _context.DetallesVenta.Add(detalle);
             }
 
-            cotizacion.SubtotalGravado   = cotizacion.Detalles.Sum(d => d.SubtotalGravado);
-            cotizacion.SubtotalExonerado = cotizacion.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Exonerado).Sum(d => d.Cantidad * d.PrecioUnitario);
-            cotizacion.SubtotalInafecto  = cotizacion.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Inafecto).Sum(d => d.Cantidad * d.PrecioUnitario);
-            cotizacion.SubtotalGratuito  = cotizacion.Detalles.Sum(d => d.ValorReferencial);
-            cotizacion.MontoIgv          = cotizacion.Detalles.Sum(d => d.MontoIgv);
-            cotizacion.Total             = cotizacion.SubtotalGravado + cotizacion.SubtotalExonerado + cotizacion.SubtotalInafecto + cotizacion.MontoIgv;
+            var brutosCotiz = TotalesBrutosVenta.DesdeDetalles(cotizacion.Detalles, porcentajeIgv);
+            var calculoCotiz = DescuentoGlobalCalculator.Calcular(brutosCotiz, solicitudDescuentoCrear, _politicaDescuentos);
+            if (!calculoCotiz.IsSuccess)
+            {
+                return ServiceResult<VentaDetalleResponse>.Invalid(calculoCotiz.Error!);
+            }
+            DescuentoGlobalCalculator.AplicarAVenta(cotizacion, calculoCotiz.Data!, usuarioId, DateTime.UtcNow, actualizarAuditoria: calculoCotiz.Data!.TieneDescuento);
 
             if (requiereAprobacionCotiz)
             {
@@ -546,8 +604,16 @@ public class VentaService : IVentaService
                     ClienteId = cotizacion.ClienteId,
                     Total = cotizacion.Total,
                     SubtotalGravado = cotizacion.SubtotalGravado,
+                    MontoDescuento = cotizacion.MontoDescuento,
+                    TipoDescuento = cotizacion.TipoDescuento.ToString(),
                     Estado = cotizacion.Estado.ToString()
                 });
+
+            if (cotizacion.MontoDescuento > 0m)
+            {
+                await RegistrarAuditoriaDescuentoAsync(cotizacion.Id, usuarioId, null, cotizacion);
+                await CargarUsuarioDescuentoSiFaltaAsync(cotizacion);
+            }
 
             return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(cotizacion));
         }
@@ -680,12 +746,14 @@ public class VentaService : IVentaService
                 _context.MovimientosInventario.Add(movimiento);
             }
 
-            venta.SubtotalGravado   = venta.Detalles.Sum(d => d.SubtotalGravado);
-            venta.SubtotalExonerado = venta.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Exonerado).Sum(d => d.Cantidad * d.PrecioUnitario);
-            venta.SubtotalInafecto  = venta.Detalles.Where(d => d.TipoAfectacionIgv == TipoAfectacionIgv.Inafecto).Sum(d => d.Cantidad * d.PrecioUnitario);
-            venta.SubtotalGratuito  = venta.Detalles.Sum(d => d.ValorReferencial);
-            venta.MontoIgv          = venta.Detalles.Sum(d => d.MontoIgv);
-            venta.Total             = venta.SubtotalGravado + venta.SubtotalExonerado + venta.SubtotalInafecto + venta.MontoIgv;
+            var brutosVenta = TotalesBrutosVenta.DesdeDetalles(venta.Detalles, porcentajeIgv);
+            var calculoVenta = DescuentoGlobalCalculator.Calcular(brutosVenta, solicitudDescuentoCrear, _politicaDescuentos);
+            if (!calculoVenta.IsSuccess)
+            {
+                await transaction.RollbackAsync();
+                return ServiceResult<VentaDetalleResponse>.Invalid(calculoVenta.Error!);
+            }
+            DescuentoGlobalCalculator.AplicarAVenta(venta, calculoVenta.Data!, usuarioId, DateTime.UtcNow, actualizarAuditoria: calculoVenta.Data!.TieneDescuento);
 
             if (requiereAprobacionVenta)
             {
@@ -725,8 +793,16 @@ public class VentaService : IVentaService
                     ClienteId = venta.ClienteId,
                     Total = venta.Total,
                     SubtotalGravado = venta.SubtotalGravado,
+                    MontoDescuento = venta.MontoDescuento,
+                    TipoDescuento = venta.TipoDescuento.ToString(),
                     Estado = venta.Estado.ToString()
                 });
+
+            if (venta.MontoDescuento > 0m)
+            {
+                await RegistrarAuditoriaDescuentoAsync(venta.Id, usuarioId, null, venta);
+                await CargarUsuarioDescuentoSiFaltaAsync(venta);
+            }
 
             return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(venta));
         }
@@ -762,6 +838,8 @@ public class VentaService : IVentaService
 
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
+            .Include(v => v.OrdenServicio)
+            .Include(v => v.DescuentoAplicadoPor)
             .Include(v => v.Detalles.Where(d => d.Activo))
             .Include(v => v.Pagos.Where(p => p.Activo))
             .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
@@ -801,6 +879,16 @@ public class VentaService : IVentaService
             return ServiceResult<VentaDetalleResponse>.Invalid("No se puede modificar una venta que ya cuenta con comprobante emitido.");
         }
 
+        var resolucionDescuentoEdicion = ResolverSolicitudDescuentoEdicion(venta, request, puedeAplicarDescuentos);
+        if (!resolucionDescuentoEdicion.IsSuccess)
+        {
+            return resolucionDescuentoEdicion.Status == ServiceResultStatus.Forbidden
+                ? ServiceResult<VentaDetalleResponse>.Forbidden(resolucionDescuentoEdicion.Error!)
+                : ServiceResult<VentaDetalleResponse>.Invalid(resolucionDescuentoEdicion.Error!);
+        }
+        var (solicitudDescuentoEdicion, cambiaDescuentoEdicion) = resolucionDescuentoEdicion.Data;
+        var descuentoAnteriorEdicion = CapturarSnapshotDescuento(venta);
+
         var parametros = await PrecioLista.ParametrosAsync(_context);
 
         await using var transaction = await _context.Database.BeginTransactionAsync();
@@ -818,7 +906,7 @@ public class VentaService : IVentaService
 
             var allProductIds = oldCantidades.Keys.Union(newCantidades.Keys).OrderBy(pid => pid).ToList();
 
-            if (venta.Estado == EstadoVenta.Confirmada)
+            if (venta.Estado == EstadoVenta.Confirmada && _context.Database.IsRelational())
             {
                 foreach (var prodId in allProductIds)
                 {
@@ -979,12 +1067,20 @@ public class VentaService : IVentaService
                 _context.DetallesVenta.Add(nuevoDetalle);
             }
 
-            venta.SubtotalGravado = decimal.Round(subtotalGravadoTotal, 2, MidpointRounding.AwayFromZero);
-            venta.SubtotalExonerado = decimal.Round(subtotalExoneradoTotal, 2, MidpointRounding.AwayFromZero);
-            venta.SubtotalInafecto = decimal.Round(subtotalInafectoTotal, 2, MidpointRounding.AwayFromZero);
-            venta.SubtotalGratuito = decimal.Round(subtotalGratuitoTotal, 2, MidpointRounding.AwayFromZero);
-            venta.MontoIgv = decimal.Round(montoIgvTotal, 2, MidpointRounding.AwayFromZero);
-            venta.Total = decimal.Round(venta.SubtotalGravado + venta.SubtotalExonerado + venta.SubtotalInafecto + venta.MontoIgv, 2, MidpointRounding.AwayFromZero);
+            var brutosEdicion = new TotalesBrutosVenta(
+                subtotalGravadoTotal,
+                subtotalExoneradoTotal,
+                subtotalInafectoTotal,
+                subtotalGratuitoTotal,
+                montoIgvTotal,
+                parametros.PorcentajeIgv);
+            var calculoEdicion = DescuentoGlobalCalculator.Calcular(brutosEdicion, solicitudDescuentoEdicion, _politicaDescuentos);
+            if (!calculoEdicion.IsSuccess)
+            {
+                await transaction.RollbackAsync();
+                return ServiceResult<VentaDetalleResponse>.Invalid(calculoEdicion.Error!);
+            }
+            DescuentoGlobalCalculator.AplicarAVenta(venta, calculoEdicion.Data!, usuarioId, DateTime.UtcNow, actualizarAuditoria: cambiaDescuentoEdicion);
             venta.FechaModificacion = DateTime.UtcNow;
 
             if (requiereAprobacion)
@@ -1050,6 +1146,12 @@ public class VentaService : IVentaService
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
+            if (cambiaDescuentoEdicion)
+            {
+                await RegistrarAuditoriaDescuentoAsync(venta.Id, usuarioId, descuentoAnteriorEdicion, venta);
+                await CargarUsuarioDescuentoSiFaltaAsync(venta);
+            }
+
             return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(venta));
         }
         catch
@@ -1063,6 +1165,8 @@ public class VentaService : IVentaService
     {
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
+            .Include(v => v.OrdenServicio)
+            .Include(v => v.DescuentoAplicadoPor)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
             .Include(v => v.Pagos.Where(p => p.Activo))
@@ -1207,6 +1311,8 @@ public class VentaService : IVentaService
     {
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
+            .Include(v => v.OrdenServicio)
+            .Include(v => v.DescuentoAplicadoPor)
             .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
@@ -1279,6 +1385,7 @@ public class VentaService : IVentaService
                     ValoresAnteriores = new { Estado = estadoAnterior },
                     ValoresNuevos = new { Estado = EstadoVenta.Anulada.ToString() },
                     Total = venta.Total,
+                    MontoDescuento = venta.MontoDescuento,
                     OrdenServicioId = venta.OrdenServicioId,
                     NotaCreditoAnulacion = eraAceptada ? (notaError ?? "emitida") : null
                 });
@@ -1362,6 +1469,7 @@ public class VentaService : IVentaService
                     ValoresAnteriores = new { Estado = estadoAnterior },
                     ValoresNuevos = new { Estado = EstadoVenta.Anulada.ToString() },
                     Total = venta.Total,
+                    MontoDescuento = venta.MontoDescuento,
                     OrdenServicioId = venta.OrdenServicioId,
                     NotaCreditoAnulacion = eraAceptada ? (notaError ?? "emitida") : null
                 });
@@ -1604,6 +1712,7 @@ public class VentaService : IVentaService
                 CondicionPago        = request.CondicionPago,
                 MontoNetoPendiente   = montoNetoPendiente
             };
+            DescuentoGlobalCalculator.CopiarAComprobante(venta, comprobante);
 
             if (request.CondicionPago == CondicionPagoComprobante.Credito)
             {
@@ -1659,6 +1768,7 @@ public class VentaService : IVentaService
                     Serie = comprobante.Serie,
                     Numero = comprobante.Numero,
                     Total = comprobante.Total,
+                    MontoDescuentoGlobal = comprobante.MontoDescuentoGlobal,
                     MetodoPagoPrincipal = comprobante.MetodoPagoPrincipal
                 });
 
@@ -1796,6 +1906,8 @@ public class VentaService : IVentaService
     {
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
+            .Include(v => v.OrdenServicio)
+            .Include(v => v.DescuentoAplicadoPor)
             .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
@@ -1969,7 +2081,22 @@ public class VentaService : IVentaService
             v.SubtotalGratuito,
             v.ReportarAYamaha,
             v.Declarada,
-            AjusteNotas: ajusteNotas);
+            AjusteNotas: ajusteNotas,
+            SubtotalBruto: TotalesBrutosVenta.Redondear(v.Total + v.MontoDescuento),
+            SubtotalGravadoBruto: v.SubtotalGravadoBruto,
+            TipoDescuento: v.TipoDescuento.ToString(),
+            TipoDescuentoId: (int)v.TipoDescuento,
+            ValorDescuento: v.ValorDescuento,
+            MontoDescuento: v.MontoDescuento,
+            MontoDescuentoBase: v.MontoDescuentoBase,
+            MontoDescuentoIgv: v.MontoDescuentoIgv,
+            FactorDescuentoSunat: v.FactorDescuentoSunat,
+            PorcentajeIgvDescuento: v.PorcentajeIgvDescuento,
+            CodigoDescuentoSunat: v.CodigoDescuentoSunat,
+            MotivoDescuento: v.MotivoDescuento,
+            DescuentoAplicadoPorId: v.DescuentoAplicadoPorId,
+            DescuentoAplicadoPorNombre: v.DescuentoAplicadoPor?.NombreCompleto,
+            FechaDescuento: v.FechaDescuento);
     }
 
     public async Task<ServiceResult<VentaDetalleResponse>> ActualizarDeclaradaAsync(
@@ -1980,6 +2107,7 @@ public class VentaService : IVentaService
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
             .Include(v => v.OrdenServicio)
+            .Include(v => v.DescuentoAplicadoPor)
             .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
@@ -2048,6 +2176,7 @@ public class VentaService : IVentaService
         var venta = await _context.Ventas
             .Include(v => v.Cliente)
             .Include(v => v.OrdenServicio)
+            .Include(v => v.DescuentoAplicadoPor)
             .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
             .Include(v => v.Detalles.Where(d => d.Activo))
                 .ThenInclude(d => d.Producto)
@@ -2070,6 +2199,225 @@ public class VentaService : IVentaService
 
         await _context.SaveChangesAsync();
         return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(venta));
+    }
+
+    public async Task<ServiceResult<VentaDetalleResponse>> AplicarDescuentoAsync(
+        Guid id,
+        AplicarDescuentoVentaRequest request,
+        bool puedeAplicarDescuentos = false,
+        Guid? soloClienteId = null,
+        Guid? usuarioId = null,
+        IReadOnlyCollection<string>? roles = null)
+    {
+        if (!puedeAplicarDescuentos || soloClienteId.HasValue)
+        {
+            return ServiceResult<VentaDetalleResponse>.Forbidden(MensajeSinPermisoDescuento);
+        }
+
+        var venta = await _context.Ventas
+            .Include(v => v.Cliente)
+            .Include(v => v.OrdenServicio)
+            .Include(v => v.DescuentoAplicadoPor)
+            .Include(v => v.Comprobante).ThenInclude(c => c!.Cuotas)
+            .Include(v => v.Detalles.Where(d => d.Activo))
+                .ThenInclude(d => d.Producto)
+            .Include(v => v.Detalles.Where(d => d.Activo))
+                .ThenInclude(d => d.Servicio)
+            .Include(v => v.Pagos.Where(p => p.Activo))
+                .ThenInclude(p => p.MetodoPago)
+            .Include(v => v.Pagos.Where(p => p.Activo))
+                .ThenInclude(p => p.Usuario)
+            .FirstOrDefaultAsync(v => v.Id == id && v.Activo);
+
+        if (venta is null)
+        {
+            return ServiceResult<VentaDetalleResponse>.NotFound();
+        }
+
+        if (venta.Estado == EstadoVenta.Anulada)
+        {
+            return ServiceResult<VentaDetalleResponse>.Invalid("No se puede aplicar ni modificar el descuento de una venta anulada.");
+        }
+
+        if (venta.Comprobante != null)
+        {
+            return ServiceResult<VentaDetalleResponse>.Invalid(
+                "No se puede modificar el descuento de una venta que ya cuenta con comprobante registrado. Descártalo o anúlalo primero.");
+        }
+
+        if (!venta.Detalles.Any(d => d.Activo))
+        {
+            return ServiceResult<VentaDetalleResponse>.Invalid("La venta no tiene detalles activos para calcular el descuento.");
+        }
+
+        var parametros = await PrecioLista.ParametrosAsync(_context);
+        var brutos = TotalesBrutosVenta.DesdeDetalles(venta.Detalles, venta.PorcentajeIgvDescuento ?? parametros.PorcentajeIgv);
+        var solicitud = new SolicitudDescuentoGlobal(request.TipoDescuento, request.ValorDescuento, request.MotivoDescuento);
+        var calculo = DescuentoGlobalCalculator.Calcular(brutos, solicitud, _politicaDescuentos, roles);
+        if (!calculo.IsSuccess)
+        {
+            return ServiceResult<VentaDetalleResponse>.Invalid(calculo.Error!);
+        }
+
+        var resultado = calculo.Data!;
+        var totalPagado = TotalesBrutosVenta.Redondear(venta.Pagos.Where(p => p.Activo).Sum(p => p.Monto));
+        if (resultado.TotalNeto < totalPagado)
+        {
+            return ServiceResult<VentaDetalleResponse>.Invalid(
+                $"El total con descuento (S/ {resultado.TotalNeto:0.00}) no puede ser menor al monto ya pagado (S/ {totalPagado:0.00}).");
+        }
+
+        var sinCambios = venta.TipoDescuento == resultado.TipoDescuento
+            && venta.ValorDescuento == resultado.ValorDescuento
+            && string.Equals(venta.MotivoDescuento, resultado.MotivoNormalizado, StringComparison.Ordinal)
+            && venta.MontoDescuento == resultado.MontoDescuento
+            && venta.Total == resultado.TotalNeto;
+        if (sinCambios)
+        {
+            return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(venta));
+        }
+
+        var anterior = CapturarSnapshotDescuento(venta);
+        var ahora = DateTime.UtcNow;
+
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        try
+        {
+            DescuentoGlobalCalculator.AplicarAVenta(venta, resultado, usuarioId, ahora, actualizarAuditoria: true);
+            venta.FechaModificacion = ahora;
+            if (usuarioId.HasValue) venta.ModificadoPorId = usuarioId;
+
+            await _context.SaveChangesAsync();
+            await RegistrarAuditoriaDescuentoAsync(venta.Id, usuarioId, anterior, venta);
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
+
+        await CargarUsuarioDescuentoSiFaltaAsync(venta);
+        return ServiceResult<VentaDetalleResponse>.Success(MapToDetalleResponse(venta));
+    }
+
+    private sealed record SnapshotDescuento(
+        string TipoDescuento,
+        decimal? ValorDescuento,
+        decimal MontoDescuento,
+        decimal MontoDescuentoBase,
+        decimal MontoDescuentoIgv,
+        string? MotivoDescuento,
+        decimal Total);
+
+    private static SnapshotDescuento CapturarSnapshotDescuento(Venta v) => new(
+        v.TipoDescuento.ToString(),
+        v.ValorDescuento,
+        v.MontoDescuento,
+        v.MontoDescuentoBase,
+        v.MontoDescuentoIgv,
+        v.MotivoDescuento,
+        v.Total);
+
+    private static ServiceResult<SolicitudDescuentoGlobal> ResolverSolicitudDescuentoCreacion(
+        CreateVentaRequest request,
+        bool puedeAplicarDescuentos)
+    {
+        if (request.TipoDescuento.HasValue && !Enum.IsDefined(request.TipoDescuento.Value))
+        {
+            return ServiceResult<SolicitudDescuentoGlobal>.Invalid("El tipo de descuento indicado no es válido.");
+        }
+
+        var tipo = request.TipoDescuento ?? TipoDescuento.Ninguno;
+        var intentaAplicar = tipo != TipoDescuento.Ninguno
+            || (request.ValorDescuento.HasValue && request.ValorDescuento.Value != 0m)
+            || !string.IsNullOrWhiteSpace(request.MotivoDescuento);
+
+        if (intentaAplicar && !puedeAplicarDescuentos)
+        {
+            return ServiceResult<SolicitudDescuentoGlobal>.Forbidden(MensajeSinPermisoDescuento);
+        }
+
+        return ServiceResult<SolicitudDescuentoGlobal>.Success(
+            new SolicitudDescuentoGlobal(tipo, request.ValorDescuento, request.MotivoDescuento));
+    }
+
+    private static ServiceResult<(SolicitudDescuentoGlobal Solicitud, bool Cambia)> ResolverSolicitudDescuentoEdicion(
+        Venta venta,
+        ActualizarVentaRequest request,
+        bool puedeAplicarDescuentos)
+    {
+        if (request.TipoDescuento.HasValue && !Enum.IsDefined(request.TipoDescuento.Value))
+        {
+            return ServiceResult<(SolicitudDescuentoGlobal, bool)>.Invalid("El tipo de descuento indicado no es válido.");
+        }
+
+        if (!request.TipoDescuento.HasValue)
+        {
+            var enviaOtrosCampos = request.ValorDescuento.HasValue || !string.IsNullOrWhiteSpace(request.MotivoDescuento);
+            if (enviaOtrosCampos)
+            {
+                if (!puedeAplicarDescuentos)
+                {
+                    return ServiceResult<(SolicitudDescuentoGlobal, bool)>.Forbidden(MensajeSinPermisoDescuento);
+                }
+                return ServiceResult<(SolicitudDescuentoGlobal, bool)>.Invalid(
+                    "Indica el tipo de descuento (Ninguno, MontoFijo o Porcentaje) para modificar el descuento global.");
+            }
+
+            // Sin campos de descuento en la solicitud: se conserva el descuento actual y se recalcula desde las nuevas líneas brutas.
+            var actual = venta.TipoDescuento != TipoDescuento.Ninguno
+                ? new SolicitudDescuentoGlobal(venta.TipoDescuento, venta.ValorDescuento, venta.MotivoDescuento)
+                : SolicitudDescuentoGlobal.Ninguno;
+            return ServiceResult<(SolicitudDescuentoGlobal, bool)>.Success((actual, false));
+        }
+
+        var nuevoTipo = request.TipoDescuento.Value;
+        var nuevoValor = nuevoTipo == TipoDescuento.Ninguno
+            ? (request.ValorDescuento.HasValue && request.ValorDescuento.Value != 0m ? request.ValorDescuento : null)
+            : request.ValorDescuento;
+        var nuevoMotivo = nuevoTipo == TipoDescuento.Ninguno ? null : request.MotivoDescuento?.Trim();
+        var nuevoValorRedondeado = nuevoValor.HasValue ? TotalesBrutosVenta.Redondear(nuevoValor.Value) : (decimal?)null;
+
+        var cambia = venta.TipoDescuento != nuevoTipo
+            || venta.ValorDescuento != nuevoValorRedondeado
+            || !string.Equals(venta.MotivoDescuento?.Trim(), nuevoMotivo, StringComparison.Ordinal);
+
+        if (cambia && !puedeAplicarDescuentos)
+        {
+            return ServiceResult<(SolicitudDescuentoGlobal, bool)>.Forbidden(MensajeSinPermisoDescuento);
+        }
+
+        return ServiceResult<(SolicitudDescuentoGlobal, bool)>.Success(
+            (new SolicitudDescuentoGlobal(nuevoTipo, request.ValorDescuento, request.MotivoDescuento), cambia));
+    }
+
+    private Task RegistrarAuditoriaDescuentoAsync(Guid ventaId, Guid? usuarioId, SnapshotDescuento? anterior, Venta actual)
+    {
+        var accion = actual.TipoDescuento == TipoDescuento.Ninguno ? "QuitarDescuento" : "AplicarDescuento";
+        return _auditoriaService.RegistrarEventoAsync(
+            usuarioId,
+            accion,
+            "Venta",
+            ventaId.ToString(),
+            new
+            {
+                VentaId = ventaId,
+                CodigoDescuentoSunat = actual.CodigoDescuentoSunat,
+                ValoresAnteriores = anterior,
+                ValoresNuevos = CapturarSnapshotDescuento(actual),
+                Fecha = DateTime.UtcNow
+            });
+    }
+
+    private async Task CargarUsuarioDescuentoSiFaltaAsync(Venta venta)
+    {
+        if (venta.DescuentoAplicadoPorId is Guid uid && venta.DescuentoAplicadoPor?.Id != uid)
+        {
+            venta.DescuentoAplicadoPor = await _context.Usuarios
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == uid);
+        }
     }
 
     /// <summary>La base rechazó el número porque ese tipo, serie y número ya existe.</summary>
@@ -2134,5 +2482,12 @@ public class VentaService : IVentaService
         c.CodigoTipoOperacion,
         c.MontoNetoPendiente,
         c.Cuotas.OrderBy(cuota => cuota.Numero)
-            .Select(cuota => new CuotaComprobanteResponse(cuota.Numero, cuota.Monto, cuota.FechaVencimiento)).ToList());
+            .Select(cuota => new CuotaComprobanteResponse(cuota.Numero, cuota.Monto, cuota.FechaVencimiento)).ToList(),
+        SubtotalGravadoBruto: c.SubtotalGravadoBruto,
+        MontoDescuentoGlobal: c.MontoDescuentoGlobal,
+        MontoDescuentoBase: c.MontoDescuentoBase,
+        MontoDescuentoIgv: c.MontoDescuentoIgv,
+        FactorDescuentoSunat: c.FactorDescuentoSunat,
+        CodigoDescuentoSunat: c.CodigoDescuentoSunat,
+        MotivoDescuento: c.MotivoDescuento);
 }

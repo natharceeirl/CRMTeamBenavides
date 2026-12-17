@@ -43,7 +43,10 @@ public record VentaExcelDto(
     decimal Saldo,
     decimal? CostoTotal = null,
     decimal? Utilidad = null,
-    decimal? MargenPorcentaje = null);
+    decimal? MargenPorcentaje = null,
+    decimal? SubtotalBruto = null,
+    decimal MontoDescuento = 0m,
+    string? MotivoDescuento = null);
 
 public record OrdenServicioExcelDto(
     Guid Id,

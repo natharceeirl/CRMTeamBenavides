@@ -847,6 +847,9 @@ export type TipoAtencion = 0 | 1 | 2 | 3 | 4
 /** Factura = 0 · Boleta = 1 · Ticket = 2 · NotaVenta = 3 · ReciboHonorarios = 4 · Otro = 5 */
 export type TipoComprobanteCompra = 0 | 1 | 2 | 3 | 4 | 5
 
+/** Ninguno = 0 · MontoFijo = 1 · Porcentaje = 2 */
+export type TipoDescuento = 0 | 1 | 2
+
 /** DNI = 0 · RUC = 1 · Otro = 2 */
 export type TipoDocumentoCliente = 0 | 1 | 2
 
@@ -1871,6 +1874,7 @@ export type RentabilidadResumenResponse = {
   costoTotalHistorico: number
   utilidadBrutaTotal: number
   margenPorcentualGlobal: number
+  descuentosTotalesSinIgv: number
 }
 
 export type StockBajoResponse = {
@@ -1894,6 +1898,10 @@ export type VentaReporteResponse = {
   estadoId: number
   fecha: string
   total: number
+  subtotalBruto: number
+  montoDescuento: number
+  tipoDescuento: string
+  motivoDescuento: string | null
 }
 
 // ── Roles ───────────────────────────────────────────────────────────────────
@@ -2070,6 +2078,15 @@ export type ActualizarVentaRequest = {
   detalles: CreateDetalleVentaRequest[]
   observaciones?: string | null
   reportarAYamaha?: boolean | null
+  tipoDescuento?: TipoDescuento | null
+  valorDescuento?: number | null
+  motivoDescuento?: string | null
+}
+
+export type AplicarDescuentoVentaRequest = {
+  tipoDescuento: TipoDescuento
+  valorDescuento?: number | null
+  motivoDescuento?: string | null
 }
 
 export type ComprobanteResponse = {
@@ -2102,6 +2119,13 @@ export type ComprobanteResponse = {
   codigoTipoOperacion: string | null
   montoNetoPendiente: number | null
   cuotas: CuotaComprobanteResponse[] | null
+  subtotalGravadoBruto: number | null
+  montoDescuentoGlobal: number
+  montoDescuentoBase: number
+  montoDescuentoIgv: number
+  factorDescuentoSunat: number | null
+  codigoDescuentoSunat: string | null
+  motivoDescuento: string | null
 }
 
 export type CreateDetalleVentaRequest = {
@@ -2119,6 +2143,9 @@ export type CreateVentaRequest = {
   detalles?: CreateDetalleVentaRequest[] | null
   esCotizacion?: boolean
   reportarAYamaha?: boolean
+  tipoDescuento?: TipoDescuento | null
+  valorDescuento?: number | null
+  motivoDescuento?: string | null
 }
 
 export type CuotaComprobanteRequest = {
@@ -2231,6 +2258,21 @@ export type VentaDetalleResponse = {
   reportarAYamaha: boolean
   declarada: boolean
   ajusteNotas: number
+  subtotalBruto: number
+  subtotalGravadoBruto: number | null
+  tipoDescuento: string
+  tipoDescuentoId: number
+  valorDescuento: number | null
+  montoDescuento: number
+  montoDescuentoBase: number
+  montoDescuentoIgv: number
+  factorDescuentoSunat: number | null
+  porcentajeIgvDescuento: number | null
+  codigoDescuentoSunat: string | null
+  motivoDescuento: string | null
+  descuentoAplicadoPorId: string | null
+  descuentoAplicadoPorNombre: string | null
+  fechaDescuento: string | null
 }
 
 export type VentaResponse = {
@@ -2259,6 +2301,19 @@ export type VentaResponse = {
   reportarAYamaha: boolean
   declarada: boolean
   ajusteNotas: number
+  subtotalBruto: number
+  subtotalGravadoBruto: number | null
+  tipoDescuento: string
+  tipoDescuentoId: number
+  valorDescuento: number | null
+  montoDescuento: number
+  montoDescuentoBase: number
+  montoDescuentoIgv: number
+  codigoDescuentoSunat: string | null
+  motivoDescuento: string | null
+  descuentoAplicadoPorId: string | null
+  descuentoAplicadoPorNombre: string | null
+  fechaDescuento: string | null
 }
 
 // ── WhatsApp ────────────────────────────────────────────────────────────────
