@@ -3341,9 +3341,11 @@ public class OrdenServicioService : IOrdenServicioService
             ? orden.ClienteId
             : (orden.Vehiculo?.ClienteId ?? Guid.Empty);
 
+        var ventaConDescuento = primeraVenta is { MontoDescuento: > 0m } ? primeraVenta : null;
+        var totalACobrar = ventaConDescuento?.Total ?? orden.Total;
         var totalPagado = orden.Pagos?.Where(p => p.Activo).Sum(p => p.Monto) ?? 0m;
-        var saldo = Math.Max(0m, orden.Total - totalPagado);
-        var estadoPago = EstadoPagoOrden(orden.Total, orden.SubtotalGratuito, totalPagado, saldo);
+        var saldo = Math.Max(0m, totalACobrar - totalPagado);
+        var estadoPago = EstadoPagoOrden(totalACobrar, orden.SubtotalGratuito, totalPagado, saldo);
 
         return new OrdenServicioResponse(
             orden.Id,
@@ -3402,7 +3404,9 @@ public class OrdenServicioService : IOrdenServicioService
             TiposAtencionOrden.DeLaOrden(orden).Select(tipo => (int)tipo).ToList(),
             orden.SubtotalGratuito,
             orden.ReportarAYamaha,
-            orden.FechaCreacion);
+            orden.FechaCreacion,
+            ventaConDescuento?.MontoDescuento ?? 0m,
+            ventaConDescuento?.Total);
     }
 
     private static OrdenServicioDetalleResponse MapToDetalleResponse(OrdenServicio orden)
@@ -3447,9 +3451,11 @@ public class OrdenServicioService : IOrdenServicioService
         var clienteTelefono = orden.Cliente?.Telefono ?? orden.Vehiculo?.Cliente?.Telefono;
         var clienteDocumento = orden.Cliente?.DocumentoIdentidad ?? orden.Vehiculo?.Cliente?.DocumentoIdentidad;
 
+        var ventaConDescuento = primeraVenta is { MontoDescuento: > 0m } ? primeraVenta : null;
+        var totalACobrar = ventaConDescuento?.Total ?? total;
         var totalPagado = orden.Pagos?.Where(p => p.Activo).Sum(p => p.Monto) ?? 0m;
-        var saldo = Math.Max(0m, total - totalPagado);
-        var estadoPago = EstadoPagoOrden(total, orden.SubtotalGratuito, totalPagado, saldo);
+        var saldo = Math.Max(0m, totalACobrar - totalPagado);
+        var estadoPago = EstadoPagoOrden(totalACobrar, orden.SubtotalGratuito, totalPagado, saldo);
 
         var pagos = orden.Pagos?
             .Where(p => p.Activo)
@@ -3539,7 +3545,12 @@ public class OrdenServicioService : IOrdenServicioService
             TiposAtencionOrden.DeLaOrden(orden).Select(tipo => (int)tipo).ToList(),
             orden.SubtotalGratuito,
             orden.ReportarAYamaha,
-            orden.FechaCreacion);
+            orden.FechaCreacion,
+            ventaConDescuento?.MontoDescuento ?? 0m,
+            ventaConDescuento?.MontoDescuentoBase ?? 0m,
+            ventaConDescuento?.MontoDescuentoIgv ?? 0m,
+            ventaConDescuento?.MontoIgv,
+            ventaConDescuento?.Total);
     }
 
     public async Task<ServiceResult<FormatoAtencionResponse>> GenerarFormatoAtencionAsync(

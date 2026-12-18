@@ -1526,6 +1526,11 @@ export type OrdenServicioDetalleResponse = {
   subtotalGratuito: number
   reportarAYamaha: boolean
   fechaCreacion: string | null
+  montoDescuentoVenta: number
+  montoDescuentoBaseVenta: number
+  montoDescuentoIgvVenta: number
+  montoIgvVenta: number | null
+  totalVenta: number | null
 }
 
 export type OrdenServicioResponse = {
@@ -1586,6 +1591,8 @@ export type OrdenServicioResponse = {
   subtotalGratuito: number
   reportarAYamaha: boolean
   fechaCreacion: string | null
+  montoDescuentoVenta: number
+  totalVenta: number | null
 }
 
 export type RegistrarDiagnosticoRequest = {

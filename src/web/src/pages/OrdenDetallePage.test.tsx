@@ -76,6 +76,11 @@ const ordenListaBase: OrdenServicioDetalleResponse = {
   tiposAtencionIds: [0],
   subtotalGratuito: 0,
   reportarAYamaha: false,
+  montoDescuentoVenta: 0,
+  montoDescuentoBaseVenta: 0,
+  montoDescuentoIgvVenta: 0,
+  montoIgvVenta: null,
+  totalVenta: null,
 }
 
 describe('OrdenDetallePage — fecha real de entrega y cierre', () => {
@@ -161,5 +166,39 @@ describe('OrdenDetallePage — fecha real de entrega y cierre', () => {
 
     expect(await screen.findByText('Entrega real')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Corregir n.° / fechas' })).toBeNull()
+  })
+
+  it('muestra el descuento global de la venta liquidada y saldo S/ 0.00 en Cobro', async () => {
+    const liquidada: OrdenServicioDetalleResponse = {
+      ...ordenListaBase,
+      total: 100,
+      subtotalGravado: 84.75,
+      montoIgv: 15.25,
+      ventaId: 'v-100',
+      totalPagado: 80,
+      saldo: 0,
+      estadoPago: 'Pagado',
+      montoDescuentoVenta: 20,
+      montoDescuentoBaseVenta: 16.95,
+      montoDescuentoIgvVenta: 3.05,
+      montoIgvVenta: 12.2,
+      totalVenta: 80,
+    }
+    apiFalsa({
+      ...usuarioConSesion({
+        roles: ['Gerencia/Admin'],
+        permisos: ['ordenes.ver', 'ventas.ver'],
+      }),
+      'GET /ordenes-servicio/o1': () => liquidada,
+    })
+
+    montar(<OrdenDetallePage />, { ruta: '/ordenes/o1', patron: '/ordenes/:id' })
+
+    expect(await screen.findByText('Subtotal bruto')).toBeTruthy()
+    expect(screen.getByText('− S/ 20.00')).toBeTruthy()
+    expect(screen.getByText('Base S/ 16.95 · IGV S/ 3.05')).toBeTruthy()
+    expect(screen.getByText('S/ 0.00')).toBeTruthy()
+    // Aparece tanto la etiqueta «Pagado» como el estado «Pagado» del comprobante de cobro.
+    expect(screen.getAllByText('Pagado').length).toBeGreaterThanOrEqual(2)
   })
 })

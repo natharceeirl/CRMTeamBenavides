@@ -8,6 +8,7 @@ using CRMTeamBenavides.Data.Seed;
 using CRMTeamBenavides.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace CRMTeamBenavides.Api.Tests;
@@ -633,5 +634,114 @@ public class DescuentoGlobalVentasTests
         Assert.Equal(100.00m, recargada.Data!.SubtotalBruto);
         Assert.Equal(10.00m, recargada.Data.MontoDescuento);
         Assert.Equal(90.00m, recargada.Data.Total);
+    }
+
+    [Fact]
+    public async Task Orden_servicio_liquidada_con_descuento_refleja_saldo_neto_y_revierte_si_se_anula_venta()
+    {
+        using var identity = new IdentityDePrueba();
+        await identity.ConAsync(async sp =>
+        {
+            var ctx = sp.GetRequiredService<ApplicationDbContext>();
+            var (clienteId, prodId, _, gerenciaId, _) = await SembrarCatalogoBaseAsync(ctx);
+            var metodo = new MetodoPago { Codigo = "YAPE_PLIN", Nombre = "Yape / Plin", Activo = true };
+            var vehiculo = new Vehiculo
+            {
+                ClienteId = clienteId,
+                Placa = "DSC-202",
+                Marca = "Yamaha",
+                Modelo = "MT-03",
+                TipoUnidad = TipoUnidad.Motocicleta,
+                TipoMedidor = TipoMedidor.Kilometraje,
+                Activo = true,
+            };
+            var orden = new OrdenServicio
+            {
+                ClienteId = clienteId,
+                Vehiculo = vehiculo,
+                NumeroOrden = "OS-DESC-202",
+                Estado = EstadoOrdenServicio.Lista,
+                SubtotalGravado = 84.75m,
+                MontoIgv = 15.25m,
+                Total = 100.00m,
+                Activo = true,
+                Detalles =
+                [
+                    new DetalleServicio
+                    {
+                        ProductoId = prodId,
+                        Descripcion = "Repuesto gravado",
+                        TipoItem = TipoItemServicio.Repuesto,
+                        Cantidad = 1,
+                        PrecioUnitario = 84.75m,
+                        TipoAfectacionIgv = TipoAfectacionIgv.Gravado,
+                        PorcentajeIgvAplicado = 18m,
+                        SubtotalGravado = 84.75m,
+                        MontoIgv = 15.25m,
+                        Total = 100.00m,
+                        Activo = true,
+                    }
+                ]
+            };
+            ctx.AddRange(metodo, vehiculo, orden);
+            await ctx.SaveChangesAsync();
+
+            var ventas = CrearServicio(ctx);
+            var ordenes = sp.GetRequiredService<OrdenServicioService>();
+
+            var liquidada = await ventas.CreateAsync(
+                new CreateVentaRequest(clienteId, orden.Id, null, EsCotizacion: false,
+                    TipoDescuento: TipoDescuento.MontoFijo, ValorDescuento: 20m, MotivoDescuento: "Cortesía taller"),
+                puedeAplicarDescuentos: true, usuarioId: gerenciaId);
+            Assert.True(liquidada.IsSuccess, liquidada.Error);
+            Assert.Equal(80.00m, liquidada.Data!.Total);
+
+            // Pago total neto (S/ 80) -> la OS debe quedar Pagado con saldo 0 tanto en lista como en detalle
+            ctx.Pagos.Add(new Pago
+            {
+                Monto = 80.00m,
+                MetodoPagoId = metodo.Id,
+                Fecha = DateTime.UtcNow,
+                VentaId = liquidada.Data.Id,
+                OrdenServicioId = orden.Id,
+                UsuarioId = gerenciaId,
+                Activo = true,
+            });
+            await ctx.SaveChangesAsync();
+
+            var detalle = await ordenes.GetByIdAsync(orden.Id);
+            Assert.True(detalle.IsSuccess, detalle.Error);
+            Assert.Equal(100.00m, detalle.Data!.Total);
+            Assert.Equal(20.00m, detalle.Data.MontoDescuentoVenta);
+            Assert.Equal(16.95m, detalle.Data.MontoDescuentoBaseVenta);
+            Assert.Equal(3.05m, detalle.Data.MontoDescuentoIgvVenta);
+            Assert.Equal(12.20m, detalle.Data.MontoIgvVenta);
+            Assert.Equal(80.00m, detalle.Data.TotalVenta);
+            Assert.Equal(80.00m, detalle.Data.TotalPagado);
+            Assert.Equal(0.00m, detalle.Data.Saldo);
+            Assert.Equal("Pagado", detalle.Data.EstadoPago);
+
+            var lista = await ordenes.GetAllAsync();
+            var fila = Assert.Single(lista, o => o.Id == orden.Id);
+            Assert.Equal(20.00m, fila.MontoDescuentoVenta);
+            Assert.Equal(80.00m, fila.TotalVenta);
+            Assert.Equal(0.00m, fila.Saldo);
+            Assert.Equal("Pagado", fila.EstadoPago);
+
+            // Si la venta descontada se anula (sin pagos activos), la OS vuelve a su total bruto
+            var pago = await ctx.Pagos.SingleAsync(p => p.OrdenServicioId == orden.Id);
+            pago.Activo = false;
+            await ctx.SaveChangesAsync();
+            var anulada = await ventas.AnularAsync(liquidada.Data.Id, gerenciaId);
+            Assert.True(anulada.IsSuccess, anulada.Error);
+
+            var trasAnular = await ordenes.GetByIdAsync(orden.Id);
+            Assert.True(trasAnular.IsSuccess, trasAnular.Error);
+            Assert.Equal(0.00m, trasAnular.Data!.MontoDescuentoVenta);
+            Assert.Null(trasAnular.Data.TotalVenta);
+            Assert.Equal(100.00m, trasAnular.Data.Saldo);
+            Assert.Equal("Pendiente", trasAnular.Data.EstadoPago);
+            return true;
+        });
     }
 }

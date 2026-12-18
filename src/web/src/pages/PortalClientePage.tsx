@@ -181,7 +181,14 @@ export function PortalClientePage() {
         return <EtiquetaEstado tono={etiqueta.tono}>{etiqueta.texto}</EtiquetaEstado>
       },
     },
-    { title: 'Total', key: 'total', align: 'right', className: 'num', render: (_, item) => soles(item.total ?? 0) },
+    {
+      title: 'Total',
+      key: 'total',
+      align: 'right',
+      className: 'num',
+      render: (_, item) =>
+        soles((item.montoDescuentoVenta ?? 0) > 0 && item.totalVenta != null ? item.totalVenta : (item.total ?? 0)),
+    },
     {
       title: '',
       key: 'ver',
@@ -511,11 +518,29 @@ export function PortalClientePage() {
                 </div>
                 <div>
                   <div className="etiqueta">IGV</div>
-                  <div className="valor">{soles(orden.montoIgv ?? 0)}</div>
+                  <div className="valor">
+                    {soles(
+                      (orden.montoDescuentoVenta ?? 0) > 0 && orden.montoIgvVenta != null
+                        ? orden.montoIgvVenta
+                        : (orden.montoIgv ?? 0),
+                    )}
+                  </div>
                 </div>
+                {(orden.montoDescuentoVenta ?? 0) > 0 && orden.totalVenta != null && (
+                  <div>
+                    <div className="etiqueta">Descuento</div>
+                    <div className="valor">− {soles(orden.montoDescuentoVenta)}</div>
+                  </div>
+                )}
                 <div>
                   <div className="etiqueta">Total</div>
-                  <div className="valor total">{soles(orden.total)}</div>
+                  <div className="valor total">
+                    {soles(
+                      (orden.montoDescuentoVenta ?? 0) > 0 && orden.totalVenta != null
+                        ? orden.totalVenta
+                        : orden.total,
+                    )}
+                  </div>
                 </div>
                 {orden.subtotalGratuito > 0 && (
                   <div>

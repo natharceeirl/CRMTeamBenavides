@@ -333,7 +333,17 @@ export function OrdenDetallePage() {
             { etiqueta: 'Ingreso', valor: fechaHoraConAnio(fechaIngresoOrden(datos)) },
             { etiqueta: 'Entrega estimada', valor: fechaHoraConAnio(datos.fechaEstimadaEntrega) },
             { etiqueta: 'Medidor al ingresar', valor: lecturaIngresoOrden(datos) },
-            { etiqueta: 'Total', valor: datos.total > 0 || datos.subtotalGratuito > 0 ? soles(datos.total) : '—' },
+            {
+              etiqueta: 'Total',
+              valor:
+                datos.total > 0 || datos.subtotalGratuito > 0
+                  ? soles(
+                      (datos.montoDescuentoVenta ?? 0) > 0 && datos.totalVenta != null
+                        ? datos.totalVenta
+                        : datos.total,
+                    )
+                  : '—',
+            },
           ]}
         />
 
@@ -414,13 +424,24 @@ export function OrdenDetallePage() {
                     )}
                   </div>
                 </div>
-                <ResumenCobro
-                  total={datos.total}
-                  totalPagado={datos.totalPagado ?? 0}
-                  saldo={datos.saldo ?? datos.total}
-                  estadoPago={datos.estadoPago}
-                  pagos={datos.pagos ?? []}
-                />
+                {(() => {
+                  const tieneDescuentoVenta = (datos.montoDescuentoVenta ?? 0) > 0 && datos.totalVenta != null
+                  const totalCobro = tieneDescuentoVenta ? (datos.totalVenta ?? datos.total) : datos.total
+                  return (
+                    <ResumenCobro
+                      subtotalBruto={tieneDescuentoVenta ? totalCobro + datos.montoDescuentoVenta : undefined}
+                      montoDescuento={tieneDescuentoVenta ? datos.montoDescuentoVenta : 0}
+                      montoDescuentoBase={tieneDescuentoVenta ? datos.montoDescuentoBaseVenta : undefined}
+                      montoDescuentoIgv={tieneDescuentoVenta ? datos.montoDescuentoIgvVenta : undefined}
+                      montoIgv={tieneDescuentoVenta ? (datos.montoIgvVenta ?? undefined) : undefined}
+                      total={totalCobro}
+                      totalPagado={datos.totalPagado ?? 0}
+                      saldo={datos.saldo ?? totalCobro}
+                      estadoPago={datos.estadoPago}
+                      pagos={datos.pagos ?? []}
+                    />
+                  )
+                })()}
                 {datos.comprobanteSerieNumero && (
                   <p style={{ marginTop: 12 }}>Comprobante: {datos.comprobanteSerieNumero}</p>
                 )}

@@ -76,6 +76,11 @@ const ordenDetalleBase: OrdenServicioDetalleResponse = {
   tiposAtencionIds: [0],
   subtotalGratuito: 0,
   reportarAYamaha: false,
+  montoDescuentoVenta: 0,
+  montoDescuentoBaseVenta: 0,
+  montoDescuentoIgvVenta: 0,
+  montoIgvVenta: null,
+  totalVenta: null,
 }
 
 describe('ModalEditarOrden', () => {

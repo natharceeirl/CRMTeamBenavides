@@ -233,7 +233,10 @@ public record OrdenServicioResponse(
     // Op. gratuitas: lo que valen las líneas gratuitas, con IGV. No se suma al total.
     decimal SubtotalGratuito = 0m,
     bool ReportarAYamaha = false,
-    DateTime? FechaCreacion = null);
+    DateTime? FechaCreacion = null,
+    // Si la orden fue liquidada en una venta vigente con descuento global, saldo y estadoPago usan TotalVenta.
+    decimal MontoDescuentoVenta = 0m,
+    decimal? TotalVenta = null);
 
 public record OrdenServicioDetalleResponse(
     Guid Id,
@@ -304,4 +307,10 @@ public record OrdenServicioDetalleResponse(
     // Op. gratuitas: lo que valen las líneas gratuitas, con IGV. No se suma al total.
     decimal SubtotalGratuito = 0m,
     bool ReportarAYamaha = false,
-    DateTime? FechaCreacion = null);
+    DateTime? FechaCreacion = null,
+    // Si la orden fue liquidada en una venta vigente con descuento global, saldo y estadoPago usan TotalVenta.
+    decimal MontoDescuentoVenta = 0m,
+    decimal MontoDescuentoBaseVenta = 0m,
+    decimal MontoDescuentoIgvVenta = 0m,
+    decimal? MontoIgvVenta = null,
+    decimal? TotalVenta = null);
