@@ -30,7 +30,7 @@ const fechaImpresa = (fecha: string) => {
 const tiposDocumento: Record<string, string> = { '1': 'DNI', '4': 'Carné de extranjería', '6': 'RUC', '7': 'Pasaporte' }
 
 export async function htmlComprobanteFiscal(doc: RepresentacionFiscalResponse): Promise<string> {
-  const { emisor, receptor, detraccion } = doc
+  const { emisor, receptor, detraccion, descuentoGlobal } = doc
   const tipo = doc.tipoDocumento === '03' ? 'Boleta de venta electrónica' : 'Factura electrónica'
   const numeracion = `${doc.serie}-${doc.numero}`
   const qr = await toDataURL(contenidoQrSunat(doc), { errorCorrectionLevel: 'Q', scale: 8, margin: 4 })
@@ -85,6 +85,9 @@ export async function htmlComprobanteFiscal(doc: RepresentacionFiscalResponse): 
     </tbody>
   </table>
   <div class="totales fiscal-totales">
+    ${descuentoGlobal && descuentoGlobal.montoBase > 0 ? lineaTotal('Subtotal gravado bruto', moneda(descuentoGlobal.baseBruta)) : ''}
+    ${descuentoGlobal && descuentoGlobal.montoBase > 0 ? lineaTotal(`Descuento global (cód. ${descuentoGlobal.codigo})`, `− ${moneda(descuentoGlobal.montoBase)}`) : ''}
+    ${descuentoGlobal && descuentoGlobal.montoBase > 0 ? lineaTotal('Desc. con IGV (ref.)', `− ${moneda(descuentoGlobal.montoConIgv)}`, 'sec') : ''}
     ${lineaTotal('Operaciones gravadas', moneda(doc.gravadas))}
     ${lineaTotal('Operaciones exoneradas', moneda(doc.exoneradas))}
     ${lineaTotal('Operaciones inafectas', moneda(doc.inafectas))}

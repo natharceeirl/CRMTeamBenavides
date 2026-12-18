@@ -28,5 +28,33 @@ describe('representación fiscal del comprobante firmado', () => {
     expect(html).not.toContain('Cronograma de cuotas')
     expect(html).not.toContain('Cuenta del Banco de la Nación')
     expect(html).not.toContain('Placa')
+    expect(html).not.toContain('Descuento global')
+  })
+
+  it('incluye subtotal gravado bruto y descuento global código 02 cuando viene del XML firmado', async () => {
+    const base = representacionFacturacion()
+    const html = await htmlComprobanteFiscal({
+      ...base,
+      gravadas: 900,
+      igv: '162.00',
+      total: '1062.00',
+      importeEnLetras: 'MIL SESENTA Y DOS CON 00/100 SOLES',
+      descuentoGlobal: {
+        codigo: '02',
+        baseBruta: 1000,
+        factor: 0.1,
+        montoBase: 100,
+        montoIgv: 18,
+        montoConIgv: 118,
+      },
+    })
+    expect(html).toContain('Subtotal gravado bruto')
+    expect(html).toContain('S/ 1,000.00')
+    expect(html).toContain('Descuento global (cód. 02)')
+    expect(html).toContain('− S/ 100.00')
+    expect(html).toContain('− S/ 118.00')
+    expect(html).toContain('S/ 900.00')
+    expect(html).toContain('S/ 162.00')
+    expect(html).toContain('S/ 1,062.00')
   })
 })

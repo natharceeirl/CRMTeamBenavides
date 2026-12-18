@@ -17,6 +17,10 @@ export function ModalNotaElectronica({ comprobante, detalles, abierto, onCerrar 
   const tipoNota = Form.useWatch('tipoNota', formulario) ?? 'NotaCredito'
   const codigoMotivo = Form.useWatch('codigoMotivo', formulario) ?? '01'
   const credito = tipoNota === 'NotaCredito'
+  const tieneDescuentoGlobal = comprobante.montoDescuentoGlobal > 0
+  const opcionesCredito = tieneDescuentoGlobal
+    ? motivosCredito.map((motivo) => (motivo.value === '07' ? { ...motivo, disabled: true } : motivo))
+    : motivosCredito
   const inicialSerie = comprobante.tipo.trim().toLowerCase() === 'boleta' ? 'B' : 'F'
   const serieAfectada = comprobante.serie?.trim().toUpperCase() ?? ''
   const sufijoSerie = serieAfectada.startsWith(inicialSerie) && /^\d{3}$/.test(serieAfectada.slice(1))
@@ -86,8 +90,14 @@ export function ModalNotaElectronica({ comprobante, detalles, abierto, onCerrar 
             }
           },
         }]}>
-          <Select options={credito ? motivosCredito : motivosDebito} />
+          <Select options={credito ? opcionesCredito : motivosDebito} />
         </Form.Item>
+        {credito && tieneDescuentoGlobal && (
+          <p className="aviso-precio" style={{ marginTop: -4 }}>
+            Este comprobante tiene un descuento global (SUNAT cód. 02). Solo se permiten notas de crédito totales (01,
+            02 o 06); la devolución parcial por ítem (07) no está habilitada.
+          </p>
+        )}
         {credito ? (
           <>
             {codigoMotivo === '07' && (

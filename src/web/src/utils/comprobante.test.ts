@@ -144,6 +144,45 @@ describe('ficha del comprobante', () => {
     expect(html).toContain('S/ 49.56')
   })
 
+  it('muestra subtotal bruto, descuento global, desglose y motivo cuando la venta tiene descuento', () => {
+    const html = htmlComprobante(
+      venta({
+        subtotalBruto: 100,
+        subtotalGravadoBruto: 84.75,
+        subtotalGravado: 63.56,
+        montoIgv: 11.44,
+        total: 75,
+        totalPagado: 0,
+        saldo: 75,
+        montoDescuento: 25,
+        montoDescuentoBase: 21.19,
+        montoDescuentoIgv: 3.81,
+        codigoDescuentoSunat: '02',
+        motivoDescuento: 'Cortesía <gerencia>',
+        comprobante: {
+          ...venta().comprobante!,
+          subtotalGravadoBruto: 84.75,
+          subtotalGravado: 63.56,
+          montoIgv: 11.44,
+          total: 75,
+          montoDescuentoGlobal: 25,
+          montoDescuentoBase: 21.19,
+          montoDescuentoIgv: 3.81,
+          codigoDescuentoSunat: '02',
+          motivoDescuento: 'Cortesía <gerencia>',
+        },
+      }),
+      undefined,
+    )
+    expect(html).toContain('Subtotal bruto')
+    expect(html).toContain('Descuento global (cód. 02)')
+    expect(html).toContain('− S/ 25.00')
+    expect(html).toContain('− S/ 21.19')
+    expect(html).toContain('− S/ 3.81')
+    expect(html).toContain('S/ 75.00')
+    expect(html).toContain('Cortesía &lt;gerencia&gt;')
+  })
+
   it('marca como anulado el comprobante anulado', () => {
     const html = htmlComprobante(venta({ comprobante: { ...venta().comprobante!, estado: 'Anulado' } }), undefined)
     expect(html).toContain('ANULADO')

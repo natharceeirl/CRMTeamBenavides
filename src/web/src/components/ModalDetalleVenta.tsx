@@ -6,9 +6,12 @@ import {
   ESTADO_VENTA,
   nombresEstadoVenta,
   puedeAnularComprobante,
+  puedeEditarDescuento,
   puedeRegistrarComprobante,
+  TIPO_DESCUENTO,
   useAnularComprobante,
   useActualizarDeclaracionVenta,
+  useAplicarDescuentoVenta,
   useRegistrarComprobante,
   useVenta,
 } from '../api/ventas'
@@ -16,8 +19,18 @@ import { tieneSaldo, useRegistrarPagoVenta } from '../api/pagos'
 import { obtenerRepresentacionFiscal, rutaDescargaCdr, rutaDescargaXml, useComunicarBaja, useDescartarComprobante, useDistribucionComprobante, useEmitirComprobante } from '../api/facturacion'
 import { GERENCIA, nombresGerencia } from '../api/ordenes'
 import { useConfiguracionEmpresa } from '../api/configuracion'
-import { etiquetaAfectacion, nombresTipoItem, type DetalleVentaResponse, type RegistrarComprobanteRequest } from '../api/tipos'
+import {
+  esAfectacionGratuita,
+  etiquetaAfectacion,
+  nombresTipoItem,
+  TIPO_AFECTACION_IGV,
+  type DetalleVentaResponse,
+  type RegistrarComprobanteRequest,
+  type TipoDescuento,
+  type VentaDetalleResponse,
+} from '../api/tipos'
 import { AvisoError } from './AvisoError'
+import { CamposDescuentoGlobal, type CamposDescuento } from './CamposDescuentoGlobal'
 import { EtiquetaEstado, type TonoEstado } from './EtiquetaEstado'
 import { ModalEditarCotizacion, esVentaEditable } from './ModalEditarCotizacion'
 import { ModalRegistrarPago } from './ModalRegistrarPago'
@@ -27,6 +40,7 @@ import { FormularioComprobante } from './FormularioComprobante'
 import { EstadoSunatTag } from './EstadoSunatTag'
 import { ResumenCobro } from './ResumenCobro'
 import { colores } from '../theme/tokens'
+import { brutosDesdeVenta, calcularVistaPreviaDescuento, etiquetaTipoDescuento } from '../utils/descuentos'
 import { fechaDia, fechaHora, importe, referenciaOrden, soles } from '../utils/formato'
 import { descargarArchivo } from '../utils/descarga'
 import { dentroPlazoBaja, estadosAceptados, estadosConEmision } from '../utils/facturacion'
@@ -40,12 +54,18 @@ type Props = {
   onCerrar: () => void
 }
 
-const columnas: TableProps<DetalleVentaResponse>['columns'] = [
+const esLineaExcluidaDeDescuento = (afectacion: number | null | undefined) =>
+  afectacion === TIPO_AFECTACION_IGV.exonerado ||
+  afectacion === TIPO_AFECTACION_IGV.inafecto ||
+  esAfectacionGratuita(afectacion)
+
+const columnasDeDetalles = (esMixtaConDescuento: boolean): TableProps<DetalleVentaResponse>['columns'] => [
   {
     title: 'Concepto',
     key: 'concepto',
     render: (_, detalle) => {
       const tipo = nombresTipoItem[detalle.tipoItem ?? 0] ?? detalle.tipoItemNombre
+      const excluida = esLineaExcluidaDeDescuento(detalle.tipoAfectacionIgv)
       return (
         <>
           <div>{detalle.productoNombre}</div>
@@ -59,6 +79,19 @@ const columnas: TableProps<DetalleVentaResponse>['columns'] = [
               .filter(Boolean)
               .join(' · ')}
           </div>
+          {esMixtaConDescuento && (
+            <Tag
+              style={{
+                marginTop: 4,
+                marginInlineEnd: 0,
+                background: excluida ? 'transparent' : colores.acento100,
+                color: excluida ? colores.textoSecundario : colores.acento700,
+                borderColor: excluida ? colores.neutro300 : colores.acento200,
+              }}
+            >
+              {excluida ? 'No afecto a descuento' : 'Afecto a descuento'}
+            </Tag>
+          )}
           {detalle.series && detalle.series.length > 0 && (
             <div className="texto-secundario">Serie {detalle.series.join(', ')}</div>
           )}
@@ -96,16 +129,91 @@ const tonoGerencia: Record<number, TonoEstado> = {
   [GERENCIA.rechazado]: 'suave',
 }
 
+function ModalDescuentoVenta({
+  venta,
+  porcentajeIgv,
+  onCerrar,
+}: Readonly<{ venta: VentaDetalleResponse; porcentajeIgv: number; onCerrar: () => void }>) {
+  const [formulario] = Form.useForm<CamposDescuento>()
+  const aplicar = useAplicarDescuentoVenta()
+  const tipo = (Form.useWatch('tipoDescuento', formulario) as TipoDescuento | undefined) ?? TIPO_DESCUENTO.ninguno
+  const valor = Form.useWatch('valorDescuento', formulario) as number | null | undefined
+  const vistaPrevia = calcularVistaPreviaDescuento({ ...brutosDesdeVenta(venta, porcentajeIgv), tipo, valor })
+  const editando = venta.montoDescuento > 0
+  const retirando = editando && tipo === TIPO_DESCUENTO.ninguno
+
+  const cerrar = () => {
+    aplicar.reset()
+    onCerrar()
+  }
+
+  const enviar = (campos: CamposDescuento) => {
+    const elegido = campos.tipoDescuento ?? TIPO_DESCUENTO.ninguno
+    aplicar.mutate(
+      {
+        id: venta.id,
+        datos:
+          elegido === TIPO_DESCUENTO.ninguno
+            ? { tipoDescuento: TIPO_DESCUENTO.ninguno, valorDescuento: null, motivoDescuento: null }
+            : {
+                tipoDescuento: elegido,
+                valorDescuento: campos.valorDescuento ?? null,
+                motivoDescuento: campos.motivoDescuento?.trim() || null,
+              },
+      },
+      { onSuccess: cerrar },
+    )
+  }
+
+  return (
+    <Modal
+      title={editando ? 'Editar descuento global' : 'Aplicar descuento global'}
+      open
+      onCancel={cerrar}
+      onOk={() => formulario.submit()}
+      okText={retirando ? 'Retirar descuento' : 'Guardar descuento'}
+      cancelText="Cancelar"
+      confirmLoading={aplicar.isPending}
+      width={680}
+      destroyOnHidden
+    >
+      <AvisoError error={aplicar.error} />
+      <Form<CamposDescuento>
+        form={formulario}
+        layout="vertical"
+        requiredMark={false}
+        onFinish={enviar}
+        initialValues={{
+          tipoDescuento: editando
+            ? ((venta.tipoDescuentoId as TipoDescuento) ?? TIPO_DESCUENTO.montoFijo)
+            : TIPO_DESCUENTO.montoFijo,
+          valorDescuento: editando ? (venta.valorDescuento ?? null) : null,
+          motivoDescuento: editando ? (venta.motivoDescuento ?? '') : '',
+        }}
+      >
+        <CamposDescuentoGlobal formulario={formulario} vistaPrevia={vistaPrevia} deshabilitado={aplicar.isPending} />
+      </Form>
+      {venta.totalPagado > 0 && (
+        <p className="texto-secundario" style={{ marginTop: 12 }}>
+          Pagos registrados: {soles(venta.totalPagado)}. El total neto no puede quedar por debajo de lo ya pagado.
+        </p>
+      )}
+    </Modal>
+  )
+}
+
 export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props>) {
   const { tienePermiso } = useSesion()
   const puedeRegistrar = tienePermiso(PERMISOS.ventasCrear)
   const puedeAnular = tienePermiso(PERMISOS.ventasAnular)
   const puedeDeclarar = tienePermiso(PERMISOS.ventasDeclarar)
+  const puedeAplicarDescuentos = tienePermiso(PERMISOS.descuentosAplicar)
   const puedeEmitir = tienePermiso(PERMISOS.configuracionEditar)
   const puedeDistribuir = puedeEmitir || tienePermiso(PERMISOS.ventasVer) || tienePermiso(PERMISOS.cajaConsultar)
   const [mostrarForm, setMostrarForm] = useState(false)
   const [modalPago, setModalPago] = useState(false)
   const [editandoCotizacion, setEditandoCotizacion] = useState(false)
+  const [modalDescuento, setModalDescuento] = useState(false)
   const [modalNota, setModalNota] = useState(false)
   const [modalBaja, setModalBaja] = useState(false)
   const [modalCorreo, setModalCorreo] = useState(false)
@@ -130,6 +238,7 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
   const handleCerrar = () => {
     setMostrarForm(false)
     setEditandoCotizacion(false)
+    setModalDescuento(false)
     setModalNota(false)
     setModalBaja(false)
     setModalCorreo(false)
@@ -193,6 +302,13 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
   // Con un precio pendiente o rechazado, el backend no deja confirmar ni registrar el comprobante.
   const bloqueadaPorPrecio = aprobacion === GERENCIA.pendiente || aprobacion === GERENCIA.rechazado
   const puedeEditarCotizacion = Boolean(datos) && puedeRegistrar && esVentaEditable(datos!)
+  const puedeGestionarDescuento =
+    Boolean(datos) && puedeAplicarDescuentos && puedeEditarDescuento(datos!.estadoId, Boolean(datos!.comprobante))
+  const tieneDescuento = Boolean(datos && datos.montoDescuento > 0)
+  const esMixta = Boolean(
+    datos && (datos.subtotalExonerado > 0 || datos.subtotalInafecto > 0 || datos.subtotalGratuito > 0),
+  )
+  const columnas = columnasDeDetalles(tieneDescuento && esMixta)
   const estadoSunat = datos?.comprobante?.estadoSunat
   const aceptadoSunat = estadosAceptados.includes(estadoSunat ?? '')
 
@@ -248,6 +364,38 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
                 <td>Orden de servicio</td>
                 <td>{datos.ordenServicioId ? (numeroOrden ?? referenciaOrden(datos.ordenServicioId)) : '—'}</td>
               </tr>
+              {tieneDescuento && (
+                <tr>
+                  <td>Descuento global</td>
+                  <td>
+                    <Space wrap style={{ justifyContent: 'flex-end' }}>
+                      <strong>− {soles(datos.montoDescuento)}</strong>
+                      {etiquetaTipoDescuento(datos.tipoDescuentoId, datos.valorDescuento) && (
+                        <Tag style={{ marginInlineEnd: 0 }}>
+                          {etiquetaTipoDescuento(datos.tipoDescuentoId, datos.valorDescuento)}
+                        </Tag>
+                      )}
+                      {datos.codigoDescuentoSunat && (
+                        <Tag style={{ marginInlineEnd: 0 }}>SUNAT cód. {datos.codigoDescuentoSunat}</Tag>
+                      )}
+                    </Space>
+                    <div className="texto-secundario">
+                      Base − {soles(datos.montoDescuentoBase)} · IGV − {soles(datos.montoDescuentoIgv)}
+                    </div>
+                    {datos.motivoDescuento && <div className="texto-secundario">Motivo: {datos.motivoDescuento}</div>}
+                    {(datos.descuentoAplicadoPorNombre || datos.fechaDescuento) && (
+                      <div className="texto-secundario">
+                        {[
+                          datos.descuentoAplicadoPorNombre ? `Por ${datos.descuentoAplicadoPorNombre}` : null,
+                          datos.fechaDescuento ? fechaHora(datos.fechaDescuento) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              )}
               <tr>
                 <td>Declaración</td>
                 <td>
@@ -288,17 +436,42 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
             loading={venta.isPending}
             style={{ marginTop: 16 }}
           />
-          {puedeEditarCotizacion && (
+          {(puedeEditarCotizacion || puedeGestionarDescuento) && (
             <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <Button onClick={() => setEditandoCotizacion(true)}>Editar cantidades y precios</Button>
-              {aprobacion === GERENCIA.rechazado && (
+              {puedeEditarCotizacion && (
+                <Button onClick={() => setEditandoCotizacion(true)}>Editar cantidades y precios</Button>
+              )}
+              {puedeGestionarDescuento && (
+                <Button onClick={() => setModalDescuento(true)}>
+                  {tieneDescuento ? 'Editar descuento' : 'Aplicar descuento'}
+                </Button>
+              )}
+              {puedeEditarCotizacion && aprobacion === GERENCIA.rechazado && (
                 <span className="texto-secundario">
                   Gerencia rechazó el precio: corrígelo y se pide una aprobación nueva.
                 </span>
               )}
             </div>
           )}
+          {tieneDescuento && esMixta && (
+            <p className="texto-secundario" style={{ marginTop: 12, marginBottom: 0 }}>
+              El descuento global (SUNAT cód. 02) aplica únicamente sobre las operaciones gravadas; los ítems exonerados,
+              inafectos y gratuitos conservan su importe original.
+            </p>
+          )}
           <div className="totales">
+            {tieneDescuento && (
+              <>
+                <div>
+                  <div className="etiqueta">Subtotal bruto</div>
+                  <div className="valor">{soles(datos.subtotalBruto)}</div>
+                </div>
+                <div>
+                  <div className="etiqueta">Descuento</div>
+                  <div className="valor">− {soles(datos.montoDescuento)}</div>
+                </div>
+              </>
+            )}
             <div>
               <div className="etiqueta">Op. gravadas</div>
               <div className="valor">{soles(datos.subtotalGravado)}</div>
@@ -344,6 +517,11 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
                 )}
               </div>
               <ResumenCobro
+                subtotalBruto={datos.subtotalBruto}
+                montoDescuento={datos.montoDescuento}
+                montoDescuentoBase={datos.montoDescuentoBase}
+                montoDescuentoIgv={datos.montoDescuentoIgv}
+                montoIgv={datos.montoIgv}
                 total={datos.total}
                 ajusteNotas={datos.ajusteNotas}
                 totalPagado={datos.totalPagado}
@@ -395,6 +573,13 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
                   )}
                   {datos.comprobante.metodoPagoPrincipal && (
                     <div className="texto-secundario">Pago: {datos.comprobante.metodoPagoPrincipal}</div>
+                  )}
+                  {datos.comprobante.montoDescuentoGlobal > 0 && (
+                    <div className="texto-secundario">
+                      Descuento global (cód. {datos.comprobante.codigoDescuentoSunat ?? '02'}): −{' '}
+                      {soles(datos.comprobante.montoDescuentoGlobal)} · base {soles(datos.comprobante.montoDescuentoBase)} · IGV{' '}
+                      {soles(datos.comprobante.montoDescuentoIgv)}
+                    </div>
                   )}
                   {datos.comprobante.tieneDetraccion && (
                     <p className="texto-secundario">
@@ -512,6 +697,14 @@ export function ModalDetalleVenta({ abierto, ventaId, onCerrar }: Readonly<Props
 
           {editandoCotizacion && (
             <ModalEditarCotizacion venta={datos} onCerrar={() => setEditandoCotizacion(false)} />
+          )}
+
+          {modalDescuento && (
+            <ModalDescuentoVenta
+              venta={datos}
+              porcentajeIgv={empresa.data?.porcentajeIgv ?? 18}
+              onCerrar={() => setModalDescuento(false)}
+            />
           )}
 
           <ModalRegistrarPago

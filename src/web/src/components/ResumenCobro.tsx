@@ -4,6 +4,11 @@ import { fechaHora, importe, soles } from '../utils/formato'
 import { EstadoPagoTag } from './EstadoPagoTag'
 
 type Props = {
+  subtotalBruto?: number
+  montoDescuento?: number
+  montoDescuentoBase?: number
+  montoDescuentoIgv?: number
+  montoIgv?: number
   total: number
   ajusteNotas?: number
   totalPagado: number
@@ -37,10 +42,46 @@ const columnas: TableProps<PagoResponse>['columns'] = [
 ]
 
 /** Total, lo pagado, el saldo y los pagos de una venta u orden. */
-export function ResumenCobro({ total, ajusteNotas = 0, totalPagado, saldo, estadoPago, pagos }: Readonly<Props>) {
+export function ResumenCobro({
+  subtotalBruto,
+  montoDescuento = 0,
+  montoDescuentoBase,
+  montoDescuentoIgv,
+  montoIgv,
+  total,
+  ajusteNotas = 0,
+  totalPagado,
+  saldo,
+  estadoPago,
+  pagos,
+}: Readonly<Props>) {
+  const tieneDescuento = typeof montoDescuento === 'number' && montoDescuento > 0
   return (
     <>
       <div className="totales">
+        {tieneDescuento && (
+          <>
+            <div>
+              <div className="etiqueta">Subtotal bruto</div>
+              <div className="valor">{soles(subtotalBruto ?? total + montoDescuento)}</div>
+            </div>
+            <div>
+              <div className="etiqueta">Descuento</div>
+              <div className="valor">− {soles(montoDescuento)}</div>
+              {montoDescuentoBase != null && montoDescuentoIgv != null && (
+                <div className="texto-secundario" style={{ fontSize: 12 }}>
+                  Base {soles(montoDescuentoBase)} · IGV {soles(montoDescuentoIgv)}
+                </div>
+              )}
+            </div>
+            {montoIgv != null && (
+              <div>
+                <div className="etiqueta">IGV</div>
+                <div className="valor">{soles(montoIgv)}</div>
+              </div>
+            )}
+          </>
+        )}
         <div>
           <div className="etiqueta">Total</div>
           <div className="valor">{soles(total)}</div>

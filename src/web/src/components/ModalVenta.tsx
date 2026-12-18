@@ -2,17 +2,20 @@ import { useState } from 'react'
 import { Button, Form, InputNumber, Modal, Radio, Select, Space } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { esMoto, useProductos } from '../api/inventario'
-import { useCrearVenta } from '../api/ventas'
-import type { VentaDetalleResponse } from '../api/tipos'
+import { useConfiguracionEmpresa } from '../api/configuracion'
+import { TIPO_DESCUENTO, useCrearVenta } from '../api/ventas'
+import type { TipoDescuento, VentaDetalleResponse } from '../api/tipos'
 import { AvisoError } from './AvisoError'
 import { CampoCliente } from './CampoCliente'
+import { CamposDescuentoGlobal, type CamposDescuento } from './CamposDescuentoGlobal'
 import { SelectorMotos } from './SelectorMotos'
 import { precioDistintoAlDeLista } from './AvisoPrecioGerencia'
 import { ModalAltaRapidaRepuesto } from './ModalesAltaRapida'
 import { useSesion } from '../auth/sesion'
 import { PERMISOS } from '../auth/acceso'
+import { calcularVistaPreviaDescuento, descomponerLineaGravada } from '../utils/descuentos'
 import { soles } from '../utils/formato'
-import { precioListaSoles, textoPrecioLista, totalDeLinea } from '../utils/precios'
+import { precioListaSoles, textoPrecioLista } from '../utils/precios'
 
 type Props = {
   abierto: boolean
@@ -29,7 +32,7 @@ type Linea = {
   unidadesInventarioIds?: string[]
 }
 
-type Campos = {
+type Campos = CamposDescuento & {
   clienteId: string
   esCotizacion: boolean
   detalles: Linea[]
@@ -38,21 +41,41 @@ type Campos = {
 export function ModalVenta({ abierto, onCerrar, onCreada }: Readonly<Props>) {
   const [formulario] = Form.useForm<Campos>()
   const productos = useProductos()
+  const empresa = useConfiguracionEmpresa()
   const crear = useCrearVenta()
   const { tienePermiso } = useSesion()
   const puedeRegistrarRepuesto = tienePermiso(PERMISOS.inventarioCrear)
+  const puedeAplicarDescuentos = tienePermiso(PERMISOS.descuentosAplicar)
   const [altaRepuesto, setAltaRepuesto] = useState(false)
 
   const lineas = Form.useWatch('detalles', formulario) ?? []
+  const tipoDescuento = (Form.useWatch('tipoDescuento', formulario) as TipoDescuento | undefined) ?? TIPO_DESCUENTO.ninguno
+  const valorDescuento = Form.useWatch('valorDescuento', formulario) as number | null | undefined
   const productoDe = (productoId?: string) => (productos.data ?? []).find((item) => item.id === productoId)
   // En soles y con IGV si el repuesto lo incluye: así se escribe el precio de la línea.
   const precioDeLista = (productoId?: string) => precioListaSoles(productoDe(productoId)) ?? undefined
+  const porcentajeIgv = empresa.data?.porcentajeIgv ?? 18
 
-  // Solo informativo: el precio de verdad y el IGV los pone el backend.
-  const totalEstimado = lineas.reduce((suma, linea) => {
-    const precio = linea?.precioUnitario ?? precioDeLista(linea?.productoId) ?? 0
-    return suma + totalDeLinea(precio, linea?.cantidad ?? 0, Boolean(productoDe(linea?.productoId)?.precioIncluyeIgv))
-  }, 0)
+  // Solo informativo: el precio de verdad, el IGV y el descuento final los calcula el backend.
+  const brutos = lineas.reduce(
+    (acc, linea) => {
+      const producto = productoDe(linea?.productoId)
+      const precio = linea?.precioUnitario ?? precioDeLista(linea?.productoId) ?? 0
+      const parte = descomponerLineaGravada(precio, linea?.cantidad ?? 0, Boolean(producto?.precioIncluyeIgv), porcentajeIgv)
+      return { base: acc.base + parte.base, igv: acc.igv + parte.igv }
+    },
+    { base: 0, igv: 0 },
+  )
+  const vistaPrevia = calcularVistaPreviaDescuento({
+    baseGravadaBruta: brutos.base,
+    igvBruto: brutos.igv,
+    subtotalExonerado: 0,
+    subtotalInafecto: 0,
+    subtotalGratuito: 0,
+    porcentajeIgv,
+    tipo: puedeAplicarDescuentos ? tipoDescuento : TIPO_DESCUENTO.ninguno,
+    valor: valorDescuento,
+  })
   const lineasFueraDeLista = lineas.filter((linea) =>
     precioDistintoAlDeLista(linea?.precioUnitario, precioDeLista(linea?.productoId)),
   ).length
@@ -62,26 +85,40 @@ export function ModalVenta({ abierto, onCerrar, onCreada }: Readonly<Props>) {
     onCerrar()
   }
 
-  const enviar = async (campos: Campos) => {
-    const venta = await crear.mutateAsync({
-      clienteId: campos.clienteId,
-      ordenServicioId: null,
-      esCotizacion: campos.esCotizacion,
-      detalles: campos.detalles.map((linea) => {
-        const motos = esMoto(productoDe(linea.productoId)) ? (linea.unidadesInventarioIds ?? []) : []
-        return {
-          productoId: linea.productoId!,
-          // Una moto se vende por serie: la cantidad es la de motos elegidas.
-          cantidad: motos.length > 0 ? motos.length : (linea.cantidad ?? 1),
-          // Sin precio, o con el de lista, el backend usa el de lista y no pide aprobación.
-          precioUnitario: linea.precioUnitario ?? null,
-          unidadesInventarioIds: motos.length > 0 ? motos : null,
-        }
-      }),
-    })
-
-    cerrar()
-    onCreada?.(venta)
+  const enviar = (campos: Campos) => {
+    const tipo = puedeAplicarDescuentos ? (campos.tipoDescuento ?? TIPO_DESCUENTO.ninguno) : TIPO_DESCUENTO.ninguno
+    const conDescuento = tipo !== TIPO_DESCUENTO.ninguno
+    crear.mutate(
+      {
+        clienteId: campos.clienteId,
+        ordenServicioId: null,
+        esCotizacion: campos.esCotizacion,
+        detalles: campos.detalles.map((linea) => {
+          const motos = esMoto(productoDe(linea.productoId)) ? (linea.unidadesInventarioIds ?? []) : []
+          return {
+            productoId: linea.productoId!,
+            // Una moto se vende por serie: la cantidad es la de motos elegidas.
+            cantidad: motos.length > 0 ? motos.length : (linea.cantidad ?? 1),
+            // Sin precio, o con el de lista, el backend usa el de lista y no pide aprobación.
+            precioUnitario: linea.precioUnitario ?? null,
+            unidadesInventarioIds: motos.length > 0 ? motos : null,
+          }
+        }),
+        ...(conDescuento
+          ? {
+              tipoDescuento: tipo,
+              valorDescuento: campos.valorDescuento ?? null,
+              motivoDescuento: campos.motivoDescuento?.trim() || null,
+            }
+          : {}),
+      },
+      {
+        onSuccess: (venta) => {
+          cerrar()
+          onCreada?.(venta)
+        },
+      },
+    )
   }
 
   return (
@@ -102,7 +139,7 @@ export function ModalVenta({ abierto, onCerrar, onCreada }: Readonly<Props>) {
         layout="vertical"
         requiredMark={false}
         onFinish={enviar}
-        initialValues={{ esCotizacion: true, detalles: [{}] }}
+        initialValues={{ esCotizacion: true, detalles: [{}], tipoDescuento: TIPO_DESCUENTO.ninguno }}
       >
         <CampoCliente />
 
@@ -192,11 +229,32 @@ export function ModalVenta({ abierto, onCerrar, onCreada }: Readonly<Props>) {
           </p>
         )}
 
+        {puedeAplicarDescuentos && (
+          <CamposDescuentoGlobal formulario={formulario} vistaPrevia={vistaPrevia} deshabilitado={crear.isPending} />
+        )}
+
         <div className="totales" style={{ marginTop: 16 }}>
-          <div>
-            <div className="etiqueta">Total estimado, con IGV</div>
-            <div className="valor total">{soles(totalEstimado)}</div>
-          </div>
+          {puedeAplicarDescuentos && vistaPrevia.tieneDescuento ? (
+            <>
+              <div>
+                <div className="etiqueta">Subtotal bruto</div>
+                <div className="valor">{soles(vistaPrevia.subtotalBruto)}</div>
+              </div>
+              <div>
+                <div className="etiqueta">Descuento</div>
+                <div className="valor">− {soles(vistaPrevia.montoDescuento)}</div>
+              </div>
+              <div>
+                <div className="etiqueta">Total estimado, con IGV</div>
+                <div className="valor total">{soles(vistaPrevia.totalNeto)}</div>
+              </div>
+            </>
+          ) : (
+            <div>
+              <div className="etiqueta">Total estimado, con IGV</div>
+              <div className="valor total">{soles(vistaPrevia.subtotalBruto)}</div>
+            </div>
+          )}
         </div>
       </Form>
 

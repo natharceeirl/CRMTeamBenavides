@@ -50,6 +50,13 @@ export function htmlComprobante(
     empresa?.email,
   ].filter(Boolean)
 
+  const montoDescuento = comprobante?.montoDescuentoGlobal ? comprobante.montoDescuentoGlobal : venta.montoDescuento
+  const montoDescuentoBase = comprobante?.montoDescuentoGlobal ? comprobante.montoDescuentoBase : venta.montoDescuentoBase
+  const montoDescuentoIgv = comprobante?.montoDescuentoGlobal ? comprobante.montoDescuentoIgv : venta.montoDescuentoIgv
+  const codigoDescuento = comprobante?.codigoDescuentoSunat ?? venta.codigoDescuentoSunat ?? '02'
+  const motivoDescuento = comprobante?.motivoDescuento ?? venta.motivoDescuento
+  const tieneDescuento = montoDescuento > 0
+
   return documentoImprimible(
     titulo,
     `
@@ -84,6 +91,9 @@ export function htmlComprobante(
   </table>
 
   <div class="totales">
+    ${tieneDescuento ? lineaTotal('Subtotal bruto', soles(venta.subtotalBruto)) : ''}
+    ${tieneDescuento ? lineaTotal(`Descuento global (cód. ${codigoDescuento})`, `− ${soles(montoDescuento)}`) : ''}
+    ${tieneDescuento ? lineaTotal('Base desc. / IGV desc.', `− ${soles(montoDescuentoBase)} / − ${soles(montoDescuentoIgv)}`, 'sec') : ''}
     ${lineaTotal('Op. gravadas', soles(venta.subtotalGravado))}
     ${venta.subtotalExonerado > 0 ? lineaTotal('Op. exoneradas', soles(venta.subtotalExonerado)) : ''}
     ${venta.subtotalInafecto > 0 ? lineaTotal('Op. inafectas', soles(venta.subtotalInafecto)) : ''}
@@ -93,6 +103,8 @@ export function htmlComprobante(
     ${lineaTotal('Pagado', soles(venta.totalPagado))}
     ${venta.saldo > 0 ? lineaTotal('Saldo pendiente', soles(venta.saldo), 'saldo') : ''}
   </div>
+
+  ${tieneDescuento && motivoDescuento ? `<p><span class="etiqueta">Motivo del descuento</span><br>${escaparHtml(motivoDescuento)}</p>` : ''}
 
   ${comprobante?.observaciones ? `<p><span class="etiqueta">Observaciones</span><br>${escaparHtml(comprobante.observaciones)}</p>` : ''}
   <p class="nota">Registro interno de Team Benavides. No reemplaza al comprobante electrónico.</p>`,

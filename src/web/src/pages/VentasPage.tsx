@@ -198,7 +198,14 @@ export function VentasPage() {
       dataIndex: 'total',
       align: 'right',
       className: 'num',
-      render: (total: number) => soles(total),
+      render: (total: number, venta) => (
+        <>
+          <div>{soles(total)}</div>
+          {venta.montoDescuento > 0 && (
+            <div className="texto-secundario">Desc. − {soles(venta.montoDescuento)}</div>
+          )}
+        </>
+      ),
     },
     {
       title: 'Saldo',

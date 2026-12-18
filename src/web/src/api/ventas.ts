@@ -5,9 +5,11 @@ import { clavesInventario } from './inventario'
 import { clavesOrdenes } from './ordenes'
 import type {
   ActualizarVentaRequest,
+  AplicarDescuentoVentaRequest,
   ComprobanteResponse,
   CrearVentaRequest,
   RegistrarComprobanteRequest,
+  TipoDescuento,
   VentaDetalleResponse,
   VentaResponse,
 } from './tipos'
@@ -38,6 +40,23 @@ export const puedeRegistrarComprobante = (estadoId: number, tieneComprobante: bo
 /** Se anula el comprobante emitido; uno ya anulado no se toca. */
 export const puedeAnularComprobante = (estadoComprobante: string | null | undefined) =>
   estadoComprobante === 'Emitido'
+
+/** Enum TipoDescuento del backend. */
+export const TIPO_DESCUENTO = {
+  ninguno: 0,
+  montoFijo: 1,
+  porcentaje: 2,
+} as const satisfies Record<string, TipoDescuento>
+
+export const nombresTipoDescuento: Record<number, string> = {
+  0: 'Sin descuento',
+  1: 'Monto fijo (S/)',
+  2: 'Porcentaje (%)',
+}
+
+/** Solo se aplica, edita o retira descuento en ventas no anuladas y sin comprobante registrado. */
+export const puedeEditarDescuento = (estadoId: number, tieneComprobante: boolean) =>
+  estadoId !== ESTADO_VENTA.anulada && !tieneComprobante
 
 /** Situación del comprobante por la que se filtra (enum FiltroComprobanteVenta de la API). */
 export type FiltroComprobante = 'Pendiente' | 'Emitido' | 'Anulado'
@@ -231,6 +250,27 @@ export function useActualizarDeclaracionVenta() {
       await Promise.all([
         consultas.invalidateQueries({ queryKey: clavesVentas.todas }),
         consultas.invalidateQueries({ queryKey: clavesVentas.una(variables.id) }),
+      ])
+    },
+  })
+}
+
+export function useAplicarDescuentoVenta() {
+  const consultas = useQueryClient()
+
+  return useMutation({
+    meta: {
+      exito: avisoSegun<{ id: string; datos: AplicarDescuentoVentaRequest }>(({ datos }) =>
+        datos.tipoDescuento === TIPO_DESCUENTO.ninguno ? 'Descuento retirado' : 'Descuento aplicado',
+      ),
+    },
+    mutationFn: ({ id, datos }: { id: string; datos: AplicarDescuentoVentaRequest }) =>
+      solicitar<VentaDetalleResponse>(`/ventas/${id}/descuento`, { metodo: 'PATCH', cuerpo: datos }),
+    onSuccess: async (_, variables) => {
+      await Promise.all([
+        consultas.invalidateQueries({ queryKey: clavesVentas.todas }),
+        consultas.invalidateQueries({ queryKey: clavesVentas.una(variables.id) }),
+        consultas.invalidateQueries({ queryKey: clavesOrdenes.todas }),
       ])
     },
   })

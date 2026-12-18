@@ -164,4 +164,20 @@ describe('emisión de notas electrónicas', () => {
     expect(llamadas).toHaveLength(1)
     expect(JSON.parse(llamadas[0].cuerpo as string)).toEqual({ tipoNota: 'NotaDebito', serie: 'FD01', codigoMotivo, montoDebito: 20, debitoGravado: true })
   })
+
+  it('advierte y deshabilita la devolución parcial (07) si el comprobante tiene descuento global', async () => {
+    const usuario = userEvent.setup()
+    montar(
+      <ModalNotaElectronica
+        comprobante={comprobanteFacturacion({ montoDescuentoGlobal: 25, codigoDescuentoSunat: '02' })}
+        detalles={[detalleFacturacion()]}
+        abierto
+        onCerrar={() => undefined}
+      />,
+    )
+    expect(screen.getByText(/descuento global \(SUNAT cód\. 02\)/i)).toBeTruthy()
+    await usuario.click(screen.getByLabelText('Motivo'))
+    const opcion07 = await screen.findByTitle('Devolución por ítem')
+    expect(opcion07.getAttribute('aria-disabled')).toBe('true')
+  })
 })

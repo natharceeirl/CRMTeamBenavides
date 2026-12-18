@@ -269,3 +269,78 @@ describe('registro de comprobante con detracción y crédito', () => {
     expect((screen.getByRole('button', { name: 'Guardar comprobante' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
+
+describe('descuento global en el detalle de venta', () => {
+  it('oculta el botón de descuento a usuarios sin permiso y cuando ya existe comprobante', async () => {
+    apiFalsa({
+      ...usuarioConSesion({ permisos: ['ventas.ver', 'ventas.crear'] }),
+      'GET /configuracion/empresa': { porcentajeIgv: 18 },
+      'GET /ventas/venta-1': ventaFacturacion(),
+    })
+    const { unmount } = montarDetalle()
+    await screen.findByText('Taller Cliente')
+    expect(screen.queryByRole('button', { name: /descuento/i })).toBeNull()
+    unmount()
+
+    apiFalsa({
+      ...usuarioConSesion({ permisos: ['ventas.ver', 'descuentos.aplicar'] }),
+      'GET /configuracion/empresa': { porcentajeIgv: 18 },
+      'GET /ventas/venta-1': ventaFacturacion({ comprobante: comprobanteFacturacion() }),
+    })
+    montarDetalle()
+    await screen.findByText('Taller Cliente')
+    expect(screen.queryByRole('button', { name: /descuento/i })).toBeNull()
+  })
+
+  it('permite a Gerencia aplicar descuento mediante PATCH y muestra errores 403 del backend', async () => {
+    const usuario = userEvent.setup()
+    let rechazar = true
+    const { llamadas } = apiFalsa({
+      ...usuarioConSesion({ permisos: ['ventas.ver', 'descuentos.aplicar'] }),
+      'GET /configuracion/empresa': { porcentajeIgv: 18 },
+      'GET /ventas/venta-1': ventaFacturacion({
+        subtotalBruto: 100,
+        subtotalGravado: 84.75,
+        montoIgv: 15.25,
+        total: 100,
+        saldo: 100,
+      }),
+      'PATCH /ventas/venta-1/descuento': () =>
+        rechazar
+          ? new Response(JSON.stringify({ error: 'No tienes permiso para aplicar descuentos.' }), { status: 403 })
+          : ventaFacturacion({
+              subtotalBruto: 100,
+              subtotalGravadoBruto: 84.75,
+              subtotalGravado: 63.56,
+              montoIgv: 11.44,
+              total: 75,
+              saldo: 75,
+              tipoDescuento: 'MontoFijo',
+              tipoDescuentoId: 1,
+              valorDescuento: 25,
+              montoDescuento: 25,
+              montoDescuentoBase: 21.19,
+              montoDescuentoIgv: 3.81,
+              codigoDescuentoSunat: '02',
+              motivoDescuento: 'Cortesía autorizada',
+            }),
+    })
+    montarDetalle()
+    await usuario.click(await screen.findByRole('button', { name: 'Aplicar descuento' }))
+    const dialogo = (await screen.findByText('Aplicar descuento global')).closest<HTMLElement>('[role="dialog"]')!
+    await usuario.type(within(dialogo).getByLabelText('Monto a descontar (inc. IGV)'), '25')
+    await usuario.type(within(dialogo).getByLabelText('Motivo del descuento'), 'Cortesía autorizada')
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Guardar descuento' }))
+    expect(await within(dialogo).findByRole('alert')).toHaveProperty('textContent', 'No tienes permiso para aplicar descuentos.')
+    rechazar = false
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Guardar descuento' }))
+    await waitFor(() => expect(screen.queryByText('Aplicar descuento global')).toBeNull())
+    const patch = llamadas.filter((l) => l.metodo === 'PATCH' && l.ruta === '/ventas/venta-1/descuento')
+    expect(patch).toHaveLength(2)
+    expect(JSON.parse(patch[1].cuerpo as string)).toEqual({
+      tipoDescuento: 1,
+      valorDescuento: 25,
+      motivoDescuento: 'Cortesía autorizada',
+    })
+  })
+})
