@@ -84,6 +84,20 @@ const columnasVentas: TableProps<VentaReporteResponse>['columns'] = [
     render: (fecha: string) => fechaHora(fecha),
   },
   {
+    title: 'Subtotal',
+    dataIndex: 'subtotalBruto',
+    align: 'right',
+    className: 'num',
+    render: (subtotal: number, fila) => soles(subtotal > 0 ? subtotal : fila.total + fila.montoDescuento),
+  },
+  {
+    title: 'Descuento',
+    dataIndex: 'montoDescuento',
+    align: 'right',
+    className: 'num',
+    render: (descuento: number) => (descuento > 0 ? `− ${soles(descuento)}` : '—'),
+  },
+  {
     title: 'Total',
     dataIndex: 'total',
     align: 'right',
@@ -224,17 +238,20 @@ function Rentabilidad({ datos, cargando, productoId, onProducto }: Readonly<Prop
           />
         </div>
         <Indicadores
+          tamano="mediano"
           items={[
             {
               etiqueta: 'Ingresos sin IGV',
               valor: resumen ? soles(resumen.ingresosTotalesSinIgv) : '—',
-              compacto: true,
             },
-            { etiqueta: 'Costo', valor: resumen ? soles(resumen.costoTotalHistorico) : '—', compacto: true },
+            {
+              etiqueta: 'Descuentos sin IGV',
+              valor: resumen ? soles(resumen.descuentosTotalesSinIgv) : '—',
+            },
+            { etiqueta: 'Costo', valor: resumen ? soles(resumen.costoTotalHistorico) : '—' },
             {
               etiqueta: 'Utilidad bruta',
               valor: resumen ? soles(resumen.utilidadBrutaTotal) : '—',
-              compacto: true,
               destacado: true,
             },
             { etiqueta: 'Margen', valor: resumen ? porcentaje(resumen.margenPorcentualGlobal) : '—' },
