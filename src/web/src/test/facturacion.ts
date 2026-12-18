@@ -61,5 +61,5 @@ export const representacionFacturacion = (): RepresentacionFiscalResponse => ({
   igv: '180.00', total: '1180.00', importeEnLetras: 'MIL CIENTO OCHENTA CON 00/100 SOLES',
   formaPago: 'Credito', netoPendiente: 1062, cuotas: [{ numero: '001', vencimiento: '2026-12-15', importe: 1062 }],
   detraccion: { codigo: '019', tasa: 10, importe: 118, cuenta: '00101221911' },
-  digestValue: 'dmFsb3ItcmVzdW1lbg==', estadoDocumento: null,
+  digestValue: 'dmFsb3ItcmVzdW1lbg==', estadoDocumento: null, descuentoGlobal: null,
 })

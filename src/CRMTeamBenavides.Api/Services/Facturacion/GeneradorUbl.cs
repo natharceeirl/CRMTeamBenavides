@@ -55,6 +55,7 @@ public static class GeneradorUbl
             Proveedor(doc.Emisor),
             Cliente(doc.Receptor),
             CondicionesPago(doc),
+            DescuentoGlobal(doc.DescuentoGlobal, moneda),
             TotalImpuestos(totales, moneda),
             new XElement(Cac + "LegalMonetaryTotal",
                 Monto("LineExtensionAmount", totales.ValorVenta, moneda),
@@ -187,6 +188,26 @@ public static class GeneradorUbl
                 new XElement(Cac + "PartyIdentification",
                     new XElement(Cbc + "ID", new XAttribute("schemeID", receptor.TipoDocumento), receptor.NumeroDocumento)),
                 entidad));
+    }
+
+    internal static XElement? DescuentoGlobal(DescuentoGlobalDocumento? descuento, string moneda)
+    {
+        if (descuento is null || descuento.MontoBase <= 0m)
+        {
+            return null;
+        }
+
+        return new XElement(Cac + "AllowanceCharge",
+            new XElement(Cbc + "ChargeIndicator", "false"),
+            new XElement(Cbc + "AllowanceChargeReasonCode",
+                new XAttribute("listAgencyName", "PE:SUNAT"),
+                new XAttribute("listName", "Cargo/descuento"),
+                new XAttribute("listURI", CatalogosSunat.UriCatalogo53),
+                descuento.Codigo),
+            new XElement(Cbc + "MultiplierFactorNumeric",
+                decimal.Round(descuento.Factor, 5, MidpointRounding.AwayFromZero).ToString("0.00000", CultureInfo.InvariantCulture)),
+            Monto("Amount", descuento.MontoBase, moneda),
+            Monto("BaseAmount", descuento.BaseBruta, moneda));
     }
 
     internal static XElement TotalImpuestos(TotalesDocumento totales, string moneda)

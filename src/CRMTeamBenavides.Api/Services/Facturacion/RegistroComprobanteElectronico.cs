@@ -92,10 +92,16 @@ public sealed class RegistroComprobanteElectronico(
             Tipo = tipo.ToString(),
             Serie = SerieComprobanteService.NormalizarSerie(serie),
             Numero = "1",
+            SubtotalGravado = venta.SubtotalGravado,
+            SubtotalExonerado = venta.SubtotalExonerado,
+            SubtotalInafecto = venta.SubtotalInafecto,
+            SubtotalGratuito = venta.SubtotalGratuito,
+            MontoIgv = venta.MontoIgv,
             Total = total,
             FechaCreacion = DateTime.UtcNow,
             Venta = venta
         };
+        DescuentoGlobalCalculator.CopiarAComprobante(venta, borrador);
 
         var mapeo = MapeadorDocumentoElectronico.Mapear(borrador, emisor);
         return mapeo.EsValido ? null : string.Join(" ", mapeo.Errores);

@@ -99,7 +99,21 @@ public static partial class MapeadorDocumentoElectronico
         }
 
         var lineas = MapearLineas(comprobante.Venta, descripcionesOrigen, seriesPorLinea, errores);
-        var totales = TotalesDocumento.Calcular(lineas);
+        var brutos = TotalesDocumento.Calcular(lineas);
+        var descuento = MapearDescuentoGlobal(comprobante, brutos, errores);
+        var totales = TotalesDocumento.Calcular(lineas, descuento);
+
+        if (descuento is not null && comprobante.SubtotalGravado > 0m)
+        {
+            if (Math.Abs(totales.Gravadas - comprobante.SubtotalGravado) > 0.01m)
+            {
+                errores.Add($"La base gravada neta del comprobante ({comprobante.SubtotalGravado:0.00}) no cuadra con el descuento aplicado ({totales.Gravadas:0.00}).");
+            }
+            if (Math.Abs(totales.Igv - comprobante.MontoIgv) > 0.01m)
+            {
+                errores.Add($"El IGV neto del comprobante ({comprobante.MontoIgv:0.00}) no cuadra con el descuento aplicado ({totales.Igv:0.00}).");
+            }
+        }
 
         if (Math.Abs(totales.ImporteTotal - comprobante.Total) > 0.01m)
         {
@@ -132,6 +146,7 @@ public static partial class MapeadorDocumentoElectronico
             NumeroOrdenServicio = comprobante.Venta.OrdenServicio?.NumeroOrden,
             CodigoTipoOperacion = comprobante.TieneDetraccion ? CatalogosSunat.OperacionSujetaDetraccion
                 : comprobante.CodigoTipoOperacion ?? CatalogosSunat.OperacionVentaInterna,
+            DescuentoGlobal = descuento,
             Detraccion = comprobante.TieneDetraccion ? new DetraccionDocumento(
                 comprobante.DetraccionCodigoBienServicio ?? CatalogosSunat.DetraccionCodigoBienServicioDefecto,
                 comprobante.DetraccionPorcentaje ?? CatalogosSunat.DetraccionPorcentajeDefecto,
@@ -145,6 +160,81 @@ public static partial class MapeadorDocumentoElectronico
         };
 
         return new Resultado(documento, errores);
+    }
+
+    internal static DescuentoGlobalDocumento? MapearDescuentoGlobal(
+        Comprobante comprobante, TotalesDocumento brutos, List<string> errores)
+    {
+        var tieneAlgunDato = comprobante.MontoDescuentoGlobal != 0m
+            || comprobante.MontoDescuentoBase != 0m
+            || comprobante.MontoDescuentoIgv != 0m
+            || !string.IsNullOrWhiteSpace(comprobante.CodigoDescuentoSunat);
+
+        if (!tieneAlgunDato)
+        {
+            return null;
+        }
+
+        var codigo = string.IsNullOrWhiteSpace(comprobante.CodigoDescuentoSunat)
+            ? string.Empty
+            : comprobante.CodigoDescuentoSunat.Trim();
+        if (codigo != CatalogosSunat.DescuentoGlobalAfectaBase)
+        {
+            errores.Add($"El código de descuento global SUNAT '{(codigo.Length == 0 ? "vacío" : codigo)}' no está soportado. Solo se admite el código {CatalogosSunat.DescuentoGlobalAfectaBase} (catálogo 53).");
+            return null;
+        }
+
+        var montoConIgv = comprobante.MontoDescuentoGlobal;
+        var montoBase = comprobante.MontoDescuentoBase;
+        var montoIgv = comprobante.MontoDescuentoIgv;
+        var baseBruta = comprobante.SubtotalGravadoBruto ?? brutos.Gravadas;
+
+        if (montoConIgv <= 0m || montoBase <= 0m || montoIgv < 0m)
+        {
+            errores.Add("Los importes del descuento global deben ser mayores a 0 (con IGV no negativo).");
+            return null;
+        }
+
+        if (brutos.Gravadas <= 0m)
+        {
+            errores.Add("El descuento global (SUNAT código 02) requiere al menos una operación gravada.");
+            return null;
+        }
+
+        if (Math.Abs(baseBruta - brutos.Gravadas) > 0.01m)
+        {
+            errores.Add($"La base gravada bruta del descuento ({baseBruta:0.00}) no coincide con la suma gravada de las líneas ({brutos.Gravadas:0.00}).");
+            return null;
+        }
+
+        if (Math.Abs((montoBase + montoIgv) - montoConIgv) > 0.01m)
+        {
+            errores.Add($"El desglose del descuento global (base {montoBase:0.00} + IGV {montoIgv:0.00}) no cuadra con el descuento total ({montoConIgv:0.00}).");
+            return null;
+        }
+
+        if (montoBase >= brutos.Gravadas)
+        {
+            errores.Add("El descuento global sobre la base imponible debe ser menor al subtotal gravado bruto.");
+            return null;
+        }
+
+        if (montoIgv > brutos.Igv)
+        {
+            errores.Add("El IGV del descuento global no puede superar el IGV bruto de las líneas gravadas.");
+            return null;
+        }
+
+        var factor = comprobante.FactorDescuentoSunat
+            ?? decimal.Round(montoBase / baseBruta, 5, MidpointRounding.AwayFromZero);
+        if (factor <= 0m || factor >= 1m)
+        {
+            errores.Add("El factor del descuento global SUNAT debe ser mayor a 0 y menor a 1 (hasta 5 decimales).");
+            return null;
+        }
+
+        var motivo = string.IsNullOrWhiteSpace(comprobante.MotivoDescuento) ? null : comprobante.MotivoDescuento.Trim();
+        return new DescuentoGlobalDocumento(codigo, baseBruta, factor, montoBase, montoIgv, montoConIgv, motivo);
     }
 
     internal static void ValidarEmisor(EmisorElectronico emisor, List<string> errores)

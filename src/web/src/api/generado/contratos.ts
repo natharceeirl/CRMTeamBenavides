@@ -894,6 +894,15 @@ export type CuotaRepresentacionFiscal = {
   importe: number
 }
 
+export type DescuentoRepresentacionFiscal = {
+  codigo: string
+  baseBruta: number
+  factor: number
+  montoBase: number
+  montoIgv: number
+  montoConIgv: number
+}
+
 export type DetraccionConfigResponse = {
   cuentaBanco: string | null
   medioPagoCodigo: string
@@ -966,6 +975,7 @@ export type RepresentacionFiscalResponse = {
   detraccion: DetraccionRepresentacionFiscal | null
   digestValue: string
   estadoDocumento: string | null
+  descuentoGlobal: DescuentoRepresentacionFiscal | null
 }
 
 // ── Fotos ───────────────────────────────────────────────────────────────────

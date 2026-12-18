@@ -102,6 +102,16 @@ public sealed class NotaElectronicaService(
 
         var porcentajeIgv = (await context.ConfiguracionesEmpresa.AsNoTracking().FirstOrDefaultAsync(ct))?.PorcentajeIgv ?? 18.00m;
 
+        var tieneDescuentoAfectado = afectado.MontoDescuentoGlobal > 0m;
+        if (tieneDescuentoAfectado
+            && tipoNota == TipoComprobante.NotaCredito
+            && codigoMotivo == CatalogosSunat.NcDevolucionPorItem)
+        {
+            return ServiceResult<ResultadoNota>.Invalid(
+                "No se puede emitir una nota de crédito por devolución parcial (motivo 07) sobre un comprobante con descuento global (SUNAT código 02). " +
+                "Emite una nota de crédito total (motivo 01 o 06) y, si corresponde, registra un nuevo comprobante.");
+        }
+
         var (lineas, error) = ConstruirLineas(tipoNota, codigoMotivo, afectado, request, porcentajeIgv);
         if (error is not null)
         {
@@ -113,6 +123,10 @@ public sealed class NotaElectronicaService(
         var subtotalInafecto = lineas.Where(l => l.TipoAfectacionIgv == TipoAfectacionIgv.Inafecto).Sum(l => l.ValorVenta);
         var montoIgv = lineas.Where(l => !l.TipoAfectacionIgv.EsGratuita()).Sum(l => l.Igv);
         var total = subtotalGravado + subtotalExonerado + subtotalInafecto + montoIgv;
+        if (subtotalGravado < 0m || montoIgv < 0m || total < 0m)
+        {
+            return ServiceResult<ResultadoNota>.Invalid("Los importes resultantes de la nota no son consistentes.");
+        }
 
         await using var transaccion = await context.Database.BeginTransactionAsync(ct);
         try
@@ -192,7 +206,10 @@ public sealed class NotaElectronicaService(
                 Afecta = $"{afectado.Serie}-{afectado.Numero}",
                 ComprobanteAfectadoId = afectado.Id,
                 Motivo = codigoMotivo,
-                Total = nota.Total
+                Total = nota.Total,
+                DescuentoGlobalAfectado = tieneDescuentoAfectado && CatalogosSunat.EsNotaCreditoTotal(codigoMotivo)
+                    ? afectado.MontoDescuentoGlobal
+                    : 0m
             }, ct);
 
             return ServiceResult<ResultadoNota>.Success(new ResultadoNota(
@@ -260,7 +277,12 @@ public sealed class NotaElectronicaService(
         return ([linea], null);
     }
 
-    /// <summary>Nota de crédito total (01/02/06): reproduce todas las líneas del comprobante afectado.</summary>
+    /// <summary>
+    /// Nota de crédito total (01/02/06): reproduce todas las líneas del comprobante afectado.
+    /// Si el comprobante tiene descuento global (SUNAT código 02), prorratea la rebaja sobre las
+    /// líneas gravadas porque SUNAT (regla 3277 en CreditNote UBL 2.1) exige que la suma de las
+    /// líneas gravadas coincida directamente con TaxSubtotal[1000]/TaxableAmount.
+    /// </summary>
     private static (List<DetalleNota>, string?) LineasDevolucionTotal(Comprobante afectado)
     {
         var detalles = afectado.Venta!.Detalles.Where(d => d.Activo && d.Cantidad > 0)
@@ -270,7 +292,70 @@ public sealed class NotaElectronicaService(
             return ([], "El comprobante afectado no tiene líneas.");
         }
 
-        return (detalles.Select(d => LineaDesdeDetalle(d, d.Cantidad)).ToList(), null);
+        var pares = detalles.Select(d => (Detalle: d, Linea: LineaDesdeDetalle(d, d.Cantidad))).ToList();
+        if (afectado.MontoDescuentoGlobal <= 0m)
+        {
+            return (pares.Select(p => p.Linea).ToList(), null);
+        }
+
+        if (afectado.MontoDescuentoBase <= 0m || afectado.MontoDescuentoIgv < 0m)
+        {
+            return ([], "Los importes congelados del descuento global en el comprobante afectado no son consistentes.");
+        }
+
+        var gravadas = pares.Where(p => p.Linea.TipoAfectacionIgv == TipoAfectacionIgv.Gravado && p.Linea.ValorVenta > 0m).ToList();
+        var baseBruta = gravadas.Sum(p => p.Linea.ValorVenta);
+        var igvBruto = gravadas.Sum(p => p.Linea.Igv);
+        if (gravadas.Count == 0 || afectado.MontoDescuentoBase >= baseBruta || afectado.MontoDescuentoIgv > igvBruto)
+        {
+            return ([], "Los importes congelados del descuento global superan las operaciones gravadas del comprobante afectado.");
+        }
+
+        var prorrateoBase = DescuentoGlobalCalculator.ProrratearDescuentoBasePorLinea(detalles, afectado.MontoDescuentoBase);
+        foreach (var (detalle, linea) in gravadas)
+        {
+            if (prorrateoBase.TryGetValue(detalle.Id, out var parteBase))
+            {
+                linea.ValorVenta = decimal.Round(linea.ValorVenta - parteBase, 2, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        // Evita líneas gravadas en 0.00 tras el prorrateo tomando el céntimo de la mayor con holgura.
+        foreach (var (_, linea) in gravadas.Where(p => p.Linea.ValorVenta < 0.01m))
+        {
+            var faltante = decimal.Round(0.01m - linea.ValorVenta, 2, MidpointRounding.AwayFromZero);
+            var donante = gravadas.OrderByDescending(p => p.Linea.ValorVenta).FirstOrDefault(p => p.Linea.ValorVenta - faltante >= 0.01m).Linea;
+            if (donante is null)
+            {
+                return ([], "No se pudo prorratear el descuento global entre las líneas de la nota de crédito sin dejar una línea en cero.");
+            }
+            donante.ValorVenta = decimal.Round(donante.ValorVenta - faltante, 2, MidpointRounding.AwayFromZero);
+            linea.ValorVenta = 0.01m;
+        }
+
+        var igvNetoObjetivo = decimal.Round(igvBruto - afectado.MontoDescuentoIgv, 2, MidpointRounding.AwayFromZero);
+        decimal sumaIgv = 0m;
+        foreach (var (_, linea) in gravadas)
+        {
+            linea.Igv = decimal.Round(linea.ValorVenta * (linea.PorcentajeIgv / 100m), 2, MidpointRounding.AwayFromZero);
+            sumaIgv = decimal.Round(sumaIgv + linea.Igv, 2, MidpointRounding.AwayFromZero);
+        }
+
+        var residuoIgv = decimal.Round(igvNetoObjetivo - sumaIgv, 2, MidpointRounding.AwayFromZero);
+        if (residuoIgv != 0m)
+        {
+            var mayor = gravadas.OrderByDescending(p => p.Linea.ValorVenta).First().Linea;
+            mayor.Igv = decimal.Round(mayor.Igv + residuoIgv, 2, MidpointRounding.AwayFromZero);
+        }
+
+        var lineas = pares.Select(p => p.Linea).ToList();
+        var totalNota = lineas.Where(l => !l.TipoAfectacionIgv.EsGratuita()).Sum(l => l.ValorVenta + l.Igv);
+        if (Math.Abs(totalNota - afectado.Total) > 0.01m)
+        {
+            return ([], $"El total de la nota de crédito ({totalNota:0.00}) no coincide con el comprobante afectado ({afectado.Total:0.00}).");
+        }
+
+        return (lineas, null);
     }
 
     /// <summary>Nota de crédito por ítem (07): solo las líneas y cantidades devueltas.</summary>

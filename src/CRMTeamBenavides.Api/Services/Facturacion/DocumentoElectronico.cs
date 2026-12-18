@@ -48,7 +48,17 @@ public sealed record LineaDocumento
     public decimal PrecioUnitario => decimal.Round((ValorVenta + Igv) / Cantidad, 10, MidpointRounding.AwayFromZero);
 }
 
-/// <summary>Totales del comprobante, sumados de sus líneas.</summary>
+/// <summary>Descuento global SUNAT (catálogo 53) congelado al emitir el comprobante.</summary>
+public sealed record DescuentoGlobalDocumento(
+    string Codigo,
+    decimal BaseBruta,
+    decimal Factor,
+    decimal MontoBase,
+    decimal MontoIgv,
+    decimal MontoConIgv,
+    string? Motivo = null);
+
+/// <summary>Totales del comprobante, sumados de sus líneas (netos si hay descuento global código 02).</summary>
 public sealed record TotalesDocumento(
     decimal Gravadas,
     decimal Exoneradas,
@@ -63,7 +73,7 @@ public sealed record TotalesDocumento(
     /// <summary>Importe total a pagar.</summary>
     public decimal ImporteTotal => ValorVenta + Igv;
 
-    public static TotalesDocumento Calcular(IEnumerable<LineaDocumento> lineas)
+    public static TotalesDocumento Calcular(IEnumerable<LineaDocumento> lineas, DescuentoGlobalDocumento? descuentoGlobal = null)
     {
         decimal gravadas = 0, exoneradas = 0, inafectas = 0, gratuitas = 0, igvGratuitas = 0, igv = 0;
         foreach (var linea in lineas)
@@ -88,6 +98,12 @@ public sealed record TotalesDocumento(
                     inafectas += linea.ValorVenta;
                     break;
             }
+        }
+
+        if (descuentoGlobal is not null && (descuentoGlobal.MontoBase != 0m || descuentoGlobal.MontoIgv != 0m))
+        {
+            gravadas = decimal.Round(gravadas - descuentoGlobal.MontoBase, 2, MidpointRounding.AwayFromZero);
+            igv = decimal.Round(igv - descuentoGlobal.MontoIgv, 2, MidpointRounding.AwayFromZero);
         }
 
         return new TotalesDocumento(gravadas, exoneradas, inafectas, gratuitas, igvGratuitas, igv);
@@ -118,6 +134,7 @@ public sealed record DocumentoElectronico
     public string? NumeroOrdenServicio { get; init; }
 
     public string CodigoTipoOperacion { get; init; } = CatalogosSunat.OperacionVentaInterna;
+    public DescuentoGlobalDocumento? DescuentoGlobal { get; init; }
     public DetraccionDocumento? Detraccion { get; init; }
     public CondicionPagoComprobante CondicionPago { get; init; } = CondicionPagoComprobante.Contado;
     public decimal? MontoNetoPendiente { get; init; }
@@ -128,5 +145,5 @@ public sealed record DocumentoElectronico
     /// <summary>Serie y correlativo sin ceros a la izquierda: «F001-1».</summary>
     public string Numeracion => $"{Serie}-{Correlativo}";
 
-    public TotalesDocumento Totales => TotalesDocumento.Calcular(Lineas);
+    public TotalesDocumento Totales => TotalesDocumento.Calcular(Lineas, DescuentoGlobal);
 }

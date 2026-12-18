@@ -46,6 +46,9 @@ internal static class RepresentacionFiscal
         var ordenServicio = raiz.Elements(Cbc + "Note").FirstOrDefault(n =>
             n.Value.StartsWith(PrefijoNotaOrdenServicio, StringComparison.Ordinal));
         var forma = Texto(formaPago, Cbc + "PaymentMeansID") ?? CatalogosSunat.FormaPagoContado;
+        var gravadas = BaseImponible(impuestos, CatalogosSunat.Igv.Codigo);
+        var igvTexto = TextoRequerido(impuestos, Cbc + "TaxAmount");
+        var descuentoGlobal = LeerDescuentoGlobal(raiz, gravadas, XmlConvert.ToDecimal(igvTexto));
 
         return new RepresentacionFiscalResponse(
             TipoDocumento: TextoRequerido(raiz, Cbc + "InvoiceTypeCode"),
@@ -57,11 +60,11 @@ internal static class RepresentacionFiscal
             Receptor: LeerParte(raiz.Element(Cac + "AccountingCustomerParty")),
             NumeroOrdenServicio: ordenServicio?.Value[PrefijoNotaOrdenServicio.Length..],
             Lineas: raiz.Elements(Cac + "InvoiceLine").Select(LeerLinea).ToList(),
-            Gravadas: BaseImponible(impuestos, CatalogosSunat.Igv.Codigo),
+            Gravadas: gravadas,
             Exoneradas: BaseImponible(impuestos, CatalogosSunat.Exonerado.Codigo),
             Inafectas: BaseImponible(impuestos, CatalogosSunat.Inafecto.Codigo),
             Gratuitas: BaseImponible(impuestos, CatalogosSunat.Gratuito.Codigo),
-            Igv: TextoRequerido(impuestos, Cbc + "TaxAmount"),
+            Igv: igvTexto,
             Total: TextoRequerido(raiz.Element(Cac + "LegalMonetaryTotal"), Cbc + "PayableAmount"),
             ImporteEnLetras: raiz.Elements(Cbc + "Note").FirstOrDefault(n =>
                 (string?)n.Attribute("languageLocaleID") == CatalogosSunat.LeyendaMontoEnLetras)?.Value ?? string.Empty,
@@ -74,7 +77,54 @@ internal static class RepresentacionFiscal
                 MontoRequerido(detraccion, Cbc + "Amount"),
                 TextoRequerido(cuenta, Cbc + "ID")),
             DigestValue: digest,
-            EstadoDocumento: estadoDocumento);
+            EstadoDocumento: estadoDocumento,
+            DescuentoGlobal: descuentoGlobal);
+    }
+
+    private static DescuentoRepresentacionFiscal? LeerDescuentoGlobal(
+        XElement raiz, decimal gravadasNetas, decimal igvNeto)
+    {
+        var elemento = raiz.Elements(Cac + "AllowanceCharge").FirstOrDefault(a =>
+            string.Equals(Texto(a, Cbc + "ChargeIndicator"), "false", StringComparison.OrdinalIgnoreCase)
+            && Texto(a, Cbc + "AllowanceChargeReasonCode") == CatalogosSunat.DescuentoGlobalAfectaBase);
+        if (elemento is null)
+        {
+            return null;
+        }
+
+        var codigo = TextoRequerido(elemento, Cbc + "AllowanceChargeReasonCode");
+        var baseBruta = MontoRequerido(elemento, Cbc + "BaseAmount");
+        var factor = MontoRequerido(elemento, Cbc + "MultiplierFactorNumeric");
+        var montoBase = MontoRequerido(elemento, Cbc + "Amount");
+
+        var gravadoBrutoConIgv = 0m;
+        foreach (var linea in raiz.Elements(Cac + "InvoiceLine"))
+        {
+            var precio = linea.Element(Cac + "PricingReference")?.Element(Cac + "AlternativeConditionPrice");
+            if (Texto(precio, Cbc + "PriceTypeCode") == CatalogosSunat.ValorReferencialGratuito)
+            {
+                continue;
+            }
+
+            var tributo = linea.Element(Cac + "TaxTotal")?.Elements(Cac + "TaxSubtotal")
+                .Select(s => Texto(s.Element(Cac + "TaxCategory")?.Element(Cac + "TaxScheme"), Cbc + "ID"))
+                .FirstOrDefault();
+            if (tributo != CatalogosSunat.Igv.Codigo)
+            {
+                continue;
+            }
+
+            gravadoBrutoConIgv += MontoRequerido(linea, Cbc + "LineExtensionAmount")
+                + MontoRequerido(linea.Element(Cac + "TaxTotal"), Cbc + "TaxAmount");
+        }
+
+        var montoConIgv = decimal.Round(gravadoBrutoConIgv - (gravadasNetas + igvNeto), 2, MidpointRounding.AwayFromZero);
+        if (montoConIgv < montoBase)
+        {
+            montoConIgv = montoBase;
+        }
+        var montoIgv = decimal.Round(montoConIgv - montoBase, 2, MidpointRounding.AwayFromZero);
+        return new DescuentoRepresentacionFiscal(codigo, baseBruta, factor, montoBase, montoIgv, montoConIgv);
     }
 
     private static ParteRepresentacionFiscal LeerParte(XElement? parte, string? tipo = null)

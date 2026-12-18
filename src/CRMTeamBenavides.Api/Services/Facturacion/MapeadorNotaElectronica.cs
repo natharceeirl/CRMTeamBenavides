@@ -72,6 +72,15 @@ public static class MapeadorNotaElectronica
 
         var receptor = MapearReceptor(nota, errores);
         var lineas = MapearLineas(nota, errores);
+        var tieneDescuentoNota = nota.MontoDescuentoGlobal != 0m
+            || nota.MontoDescuentoBase != 0m
+            || nota.MontoDescuentoIgv != 0m
+            || !string.IsNullOrWhiteSpace(nota.CodigoDescuentoSunat);
+        if (tieneDescuentoNota)
+        {
+            errores.Add("Las notas de crédito y débito UBL 2.1 no admiten descuento global en cabecera (SUNAT 3277); las líneas deben venir con los importes netos prorrateados.");
+        }
+
         var totales = TotalesDocumento.Calcular(lineas);
 
         if (lineas.Count > 0 && Math.Abs(totales.ImporteTotal - nota.Total) > 0.01m)

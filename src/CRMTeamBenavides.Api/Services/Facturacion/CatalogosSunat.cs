@@ -24,6 +24,10 @@ public static class CatalogosSunat
     public const string OperacionVentaInterna = "0101";
     public const string OperacionSujetaDetraccion = "1001";
 
+    /// <summary>Catálogo 53: descuento global que afecta la base imponible del IGV.</summary>
+    public const string DescuentoGlobalAfectaBase = DescuentoGlobalCalculator.CodigoSunatAfectaBase;
+    public const string UriCatalogo53 = "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo53";
+
     /// <summary>Catálogo 54: mantenimiento y reparación de bienes muebles.</summary>
     public const string DetraccionCodigoBienServicioDefecto = "020";
     public const decimal DetraccionPorcentajeDefecto = 12.00m;
