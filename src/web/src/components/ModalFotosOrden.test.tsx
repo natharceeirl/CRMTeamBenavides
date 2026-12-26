@@ -78,4 +78,53 @@ describe('subir una foto desde la web', () => {
     expect(await screen.findByText('Solo se aceptan fotos JPG, PNG o WEBP.')).toBeTruthy()
     expect(achicarFoto).not.toHaveBeenCalled()
   })
+
+  it('respeta puedeSubir y puedeEliminar por foto (protege fotos ajenas)', async () => {
+    apiFalsa({
+      'GET /ordenes-servicio/:id/fotos': [
+        {
+          id: 'f1',
+          ordenServicioId: 'os1',
+          nombreArchivoOriginal: 'propia.jpg',
+          urlRelativa: '/api/ordenes-servicio/os1/fotos/f1/archivo',
+          contentType: 'image/jpeg',
+          tamanioBytes: 1024,
+          etapa: 1,
+          etapaNombre: 'Diagnostico',
+          usuarioId: 'tec-1',
+          usuarioNombre: 'Técnico Uno',
+          observacion: 'Foto propia',
+          fechaCreacion: '2026-12-20T10:00:00Z',
+        },
+        {
+          id: 'f2',
+          ordenServicioId: 'os1',
+          nombreArchivoOriginal: 'recepcion.jpg',
+          urlRelativa: '/api/ordenes-servicio/os1/fotos/f2/archivo',
+          contentType: 'image/jpeg',
+          tamanioBytes: 1024,
+          etapa: 0,
+          etapaNombre: 'Ingreso',
+          usuarioId: 'rec-1',
+          usuarioNombre: 'Recepción',
+          observacion: 'Foto de recepción',
+          fechaCreacion: '2026-12-20T09:00:00Z',
+        },
+      ],
+    })
+    montar(
+      <ModalFotosOrden
+        abierto
+        ordenServicioId="os1"
+        numeroOrden="OS-000091"
+        puedeSubir
+        puedeEliminar={(f) => f.usuarioId === 'tec-1'}
+        onCerrar={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('Foto propia')).toBeTruthy()
+    expect(screen.getByText('Foto de recepción')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Quitar' })).toHaveLength(1)
+  })
 })

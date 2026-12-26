@@ -14,6 +14,8 @@ type Props = {
   ordenServicioId: string
   numeroOrden?: string | null
   soloLectura?: boolean
+  puedeSubir?: boolean
+  puedeEliminar?: (foto: FotoOrdenServicioResponse) => boolean
   onCerrar: () => void
 }
 
@@ -58,7 +60,18 @@ function FotoProtegida({ foto }: Readonly<{ foto: FotoOrdenServicioResponse }>) 
   )
 }
 
-export function ModalFotosOrden({ abierto, ordenServicioId, numeroOrden, soloLectura = false, onCerrar }: Readonly<Props>) {
+export function ModalFotosOrden({
+  abierto,
+  ordenServicioId,
+  numeroOrden,
+  soloLectura = false,
+  puedeSubir,
+  puedeEliminar,
+  onCerrar,
+}: Readonly<Props>) {
+  const permiteSubir = puedeSubir ?? !soloLectura
+  const permiteEliminarFoto = (foto: FotoOrdenServicioResponse) =>
+    puedeEliminar ? puedeEliminar(foto) : !soloLectura
   const fotosQuery = useFotosOrden(abierto ? ordenServicioId : null)
   const subirFoto = useSubirFotoOrden()
   const eliminarFoto = useEliminarFotoOrden()
@@ -144,7 +157,7 @@ export function ModalFotosOrden({ abierto, ordenServicioId, numeroOrden, soloLec
       <AvisoError error={fotosQuery.error ?? eliminarFoto.error} />
       <div className="seccion-titulo">
         <Segmented<number | 'todas'> options={opcionesFiltro} value={filtroEtapa} onChange={setFiltroEtapa} />
-        {!soloLectura && !formularioAbierto && (
+        {permiteSubir && !formularioAbierto && (
           <div className="acciones">
             <Button type="primary" onClick={() => setFormularioAbierto(true)}>
               Agregar foto
@@ -153,7 +166,7 @@ export function ModalFotosOrden({ abierto, ordenServicioId, numeroOrden, soloLec
         )}
       </div>
 
-      {formularioAbierto && !soloLectura && (
+      {formularioAbierto && permiteSubir && (
         <div className="panel-formulario" style={{ marginBottom: 20 }}>
           <AvisoError error={subirFoto.error} />
           <Form layout="vertical" requiredMark={false}>
@@ -216,7 +229,7 @@ export function ModalFotosOrden({ abierto, ordenServicioId, numeroOrden, soloLec
                   </Space>
                   {foto.observacion && <div>{foto.observacion}</div>}
                   <div className="texto-secundario">{foto.usuarioNombre ?? ''}</div>
-                  {!soloLectura && (
+                  {permiteEliminarFoto(foto) && (
                     <Popconfirm
                       title="Quitar la foto"
                       okText="Quitar"

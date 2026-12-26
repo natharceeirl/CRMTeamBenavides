@@ -27,7 +27,11 @@ export const rasgosItemFormato = (item: FormatoAtencionItemDto) =>
  * GET /api/ordenes-servicio/{id}/formato-atencion, con el mismo estilo que la
  * ficha del comprobante.
  */
-export function htmlFormatoAtencion(datos: FormatoAtencionResponse): string {
+export function htmlFormatoAtencion(
+  datos: FormatoAtencionResponse,
+  opciones?: { mostrarCobro?: boolean },
+): string {
+  const mostrarCobro = opciones?.mostrarCobro ?? true
   const { empresa, orden, cliente, unidad, trabajo, items, financiero } = datos
   const medidor = unidad.tipoMedidor === 'Horas' ? 'h' : 'km'
   const estado = nombresEstado[orden.estadoId] ?? nombreDeEnum(orden.estadoNombre)
@@ -143,8 +147,8 @@ export function htmlFormatoAtencion(datos: FormatoAtencionResponse): string {
       ${lineaTotal(`IGV (${financiero.porcentajeIgv} %)`, soles(financiero.montoIgv))}
       ${lineaTotal('Total', soles(financiero.total), 'total')}
       ${financiero.subtotalGratuito > 0 ? lineaTotal('Op. gratuitas (no se cobran)', soles(financiero.subtotalGratuito)) : ''}
-      ${lineaTotal('Pagado', soles(financiero.totalPagado))}
-      ${lineaTotal('Saldo pendiente', soles(financiero.saldoPendiente), 'saldo')}
+      ${mostrarCobro ? lineaTotal('Pagado', soles(financiero.totalPagado)) : ''}
+      ${mostrarCobro ? lineaTotal('Saldo pendiente', soles(financiero.saldoPendiente), 'saldo') : ''}
     </div>
   </div>
 

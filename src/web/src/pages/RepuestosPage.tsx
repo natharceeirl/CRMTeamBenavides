@@ -55,8 +55,13 @@ export function RepuestosPage() {
   const puedeEditar = tienePermiso(PERMISOS.inventarioEditar)
   const puedeMover = tienePermiso(PERMISOS.inventarioAjustar)
   const puedeDarDeBaja = tienePermiso(PERMISOS.inventarioEliminar)
-  // El costo es dato de gestión: lo ve quien administra el catálogo o los reportes financieros.
-  const veCosto = puedeEditar || tienePermiso(PERMISOS.reportesVerFinancieros)
+  // El costo es dato de gestión: lo ve quien administra el catálogo, compras o los reportes financieros.
+  const veCosto =
+    puedeEditar ||
+    puedeMover ||
+    tienePermiso(PERMISOS.comprasVer) ||
+    tienePermiso(PERMISOS.comprasRegistrar) ||
+    tienePermiso(PERMISOS.reportesVerFinancieros)
   const veServicios = tienePermiso(PERMISOS.serviciosVer)
   const puedeCrearServicio = tienePermiso(PERMISOS.serviciosCrear)
   const puedeEditarServicio = tienePermiso(PERMISOS.serviciosEditar)
@@ -121,7 +126,7 @@ export function RepuestosPage() {
             dataIndex: 'costo',
             align: 'right' as const,
             className: 'num',
-            render: (costo: number) => soles(costo),
+            render: (costo: number | null) => (costo != null ? soles(costo) : '—'),
           },
         ]
       : []),

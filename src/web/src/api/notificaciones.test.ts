@@ -6,6 +6,7 @@ const id = '1f0e8a2c-0000-0000-0000-000000000001'
 describe('rutaDeNotificacion', () => {
   it('las solicitudes llevan a la bandeja de aprobaciones', () => {
     expect(rutaDeNotificacion({ entidad: 'Aprobaciones', entidadId: id }, false)).toBe('/aprobaciones')
+    expect(rutaDeNotificacion({ entidad: 'BorradorTrabajo', entidadId: id }, false)).toBe('/aprobaciones?tab=borradores')
   })
 
   it('el personal va a la orden, la agenda o los pedidos', () => {

@@ -254,6 +254,8 @@ export const TIPO_NOTIFICACION = {
   citaConfirmada: 4,
   ordenAsignada: 5,
   comprobanteSunat: 6,
+  borradorTecnicoEnviado: 7,
+  borradorTecnicoRevisado: 8,
 } as const
 
 // ---------------------------------------------------------------------------

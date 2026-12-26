@@ -62,6 +62,8 @@ export function rutaDeNotificacion(
   switch (notificacion.entidad) {
     case 'Aprobaciones':
       return '/aprobaciones'
+    case 'BorradorTrabajo':
+      return esSoloCliente ? '/portal' : '/aprobaciones?tab=borradores'
     case 'OrdenServicio':
       if (esSoloCliente) return '/portal'
       return notificacion.entidadId ? `/ordenes/${notificacion.entidadId}` : '/ordenes'

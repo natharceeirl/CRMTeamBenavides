@@ -92,6 +92,184 @@ export type ResetPasswordRequest = {
   nuevaPassword: string
 }
 
+// ── BorradoresTrabajo ───────────────────────────────────────────────────────
+
+/** Aprobar = 0 · Observar = 1 · Rechazar = 2 */
+export type AccionRevisionBorrador = 0 | 1 | 2
+
+export type ActualizarBorradorTrabajoRequest = {
+  titulo?: string | null
+  observacionesTecnicas?: string | null
+  items?: ItemBorradorTrabajoRequest[] | null
+  enviarARevision?: boolean
+}
+
+export type AplicarBorradorAOrdenRequest = {
+  items: ItemAplicarBorradorRequest[]
+  observaciones?: string | null
+}
+
+export type BorradorTrabajoDetalleResponse = {
+  id: string
+  ordenServicioId: string
+  numeroOrden: string | null
+  estadoOrden: EstadoOrdenServicio
+  estadoOrdenNombre: string
+  clienteNombre: string
+  vehiculoResumen: string
+  tecnicoAutorId: string
+  tecnicoAutorNombre: string
+  numeroSecuencia: number
+  titulo: string | null
+  observacionesTecnicas: string | null
+  estado: EstadoBorradorTrabajo
+  estadoNombre: string
+  fechaCreacion: string
+  fechaModificacion: string | null
+  fechaEnvioRevision: string | null
+  fechaRevision: string | null
+  usuarioRevisorId: string | null
+  usuarioRevisorNombre: string | null
+  motivoRevision: string | null
+  totalItems: number
+  itemsConAlertaPrecio: number
+  itemsPrecioPendienteRevision: number
+  itemsAplicados: number
+  itemsPendientesAplicar: number
+  items: ItemBorradorTrabajoResponse[]
+  historial: HistorialBorradorTrabajoResponse[]
+  ordenLiquidada: boolean
+}
+
+export type BorradorTrabajoResumenResponse = {
+  id: string
+  ordenServicioId: string
+  numeroOrden: string | null
+  estadoOrden: EstadoOrdenServicio
+  estadoOrdenNombre: string
+  clienteNombre: string
+  vehiculoResumen: string
+  tecnicoAutorId: string
+  tecnicoAutorNombre: string
+  numeroSecuencia: number
+  titulo: string | null
+  observacionesTecnicas: string | null
+  estado: EstadoBorradorTrabajo
+  estadoNombre: string
+  fechaCreacion: string
+  fechaModificacion: string | null
+  fechaEnvioRevision: string | null
+  fechaRevision: string | null
+  usuarioRevisorId: string | null
+  usuarioRevisorNombre: string | null
+  motivoRevision: string | null
+  totalItems: number
+  itemsConAlertaPrecio: number
+  itemsPrecioPendienteRevision: number
+  itemsAplicados: number
+  itemsPendientesAplicar: number
+  ordenLiquidada: boolean
+}
+
+export type CrearBorradorTrabajoRequest = {
+  titulo?: string | null
+  observacionesTecnicas?: string | null
+  items?: ItemBorradorTrabajoRequest[] | null
+  enviarARevision?: boolean
+}
+
+export type HistorialBorradorTrabajoResponse = {
+  id: string
+  accion: string
+  estadoAnterior: EstadoBorradorTrabajo | null
+  estadoAnteriorNombre: string | null
+  estadoNuevo: EstadoBorradorTrabajo
+  estadoNuevoNombre: string
+  usuarioId: string | null
+  usuarioNombre: string | null
+  fecha: string
+  observaciones: string | null
+}
+
+export type ItemAplicarBorradorRequest = {
+  itemBorradorId: string
+  tipoItem: TipoItemServicio
+  cantidad?: number
+  productoId?: string | null
+  servicioId?: string | null
+  descripcion?: string | null
+  precioUnitario?: number | null
+  precioIncluyeIgv?: boolean | null
+  tipoAfectacionIgv?: TipoAfectacionIgv | null
+}
+
+export type ItemBorradorTrabajoRequest = {
+  tipoConcepto: TipoConceptoBorrador
+  descripcion?: string | null
+  cantidad?: number
+  unidadMedida?: string | null
+  productoId?: string | null
+  servicioId?: string | null
+  observaciones?: string | null
+  requiereRevisionPrecio?: boolean
+  precioActualReferencia?: number | null
+  precioSugerido?: number | null
+  motivoRevisionPrecio?: string | null
+}
+
+export type ItemBorradorTrabajoResponse = {
+  id: string
+  orden: number
+  tipoConcepto: TipoConceptoBorrador
+  tipoConceptoNombre: string
+  productoId: string | null
+  productoCodigo: string | null
+  productoNombre: string | null
+  productoStockActual: number | null
+  productoPrecioListaSoles: number | null
+  productoPrecioIncluyeIgv: boolean | null
+  servicioId: string | null
+  servicioNombre: string | null
+  servicioPrecioSugerido: number | null
+  servicioPrecioIncluyeIgv: boolean | null
+  servicioTipoAfectacionIgv: TipoAfectacionIgv | null
+  descripcion: string
+  cantidad: number
+  unidadMedida: string
+  observaciones: string | null
+  requiereRevisionPrecio: boolean
+  precioActualReferencia: number | null
+  precioSugerido: number | null
+  motivoRevisionPrecio: string | null
+  precioRevisado: boolean
+  precioRevisadoPorId: string | null
+  precioRevisadoPorNombre: string | null
+  fechaPrecioRevisado: string | null
+  observacionRevisionPrecio: string | null
+  estadoAplicacion: EstadoAplicacionItemBorrador
+  estadoAplicacionNombre: string
+  detalleServicioGeneradoId: string | null
+  aplicadoPorId: string | null
+  aplicadoPorNombre: string | null
+  fechaAplicacion: string | null
+}
+
+export type MarcarPrecioRevisadoItemRequest = {
+  observacion?: string | null
+}
+
+export type ResultadoAplicarBorradorResponse = {
+  borrador: BorradorTrabajoDetalleResponse
+  detallesGenerados: DetalleServicioResponse[]
+  cantidadAplicadosAhora: number
+  cantidadPendientesRestantes: number
+}
+
+export type RevisarBorradorTrabajoRequest = {
+  accion: AccionRevisionBorrador
+  motivo?: string | null
+}
+
 // ── CajaChica ───────────────────────────────────────────────────────────────
 
 export type AperturaCajaRequest = {
@@ -789,11 +967,17 @@ export type CondicionPagoComprobante = 0 | 1
 
 export type DireccionMensajeWhatsApp = 'Entrante' | 'Saliente'
 
+/** Pendiente = 0 · AplicadoAOrden = 1 · Omitido = 2 */
+export type EstadoAplicacionItemBorrador = 0 | 1 | 2
+
 /** NoAplica = 0 · Pendiente = 1 · Aprobado = 2 · Rechazado = 3 */
 export type EstadoAprobacionGerencia = 0 | 1 | 2 | 3
 
 /** Pendiente = 0 · EnAtencion = 1 · Resuelto = 2 · Descartado = 3 */
 export type EstadoAtencionConsulta = 0 | 1 | 2 | 3
+
+/** Borrador = 0 · EnviadoRevision = 1 · Observado = 2 · Aprobado = 3 · Rechazado = 4 */
+export type EstadoBorradorTrabajo = 0 | 1 | 2 | 3 | 4
 
 /** Abierta = 0 · Cerrada = 1 */
 export type EstadoCajaChica = 0 | 1
@@ -847,6 +1031,9 @@ export type TipoAtencion = 0 | 1 | 2 | 3 | 4
 /** Factura = 0 · Boleta = 1 · Ticket = 2 · NotaVenta = 3 · ReciboHonorarios = 4 · Otro = 5 */
 export type TipoComprobanteCompra = 0 | 1 | 2 | 3 | 4 | 5
 
+/** Repuesto = 0 · MaterialConsumible = 1 · TrabajoRealizado = 2 · ServicioCatalogo = 3 · OtroGasto = 4 */
+export type TipoConceptoBorrador = 0 | 1 | 2 | 3 | 4
+
 /** Ninguno = 0 · MontoFijo = 1 · Porcentaje = 2 */
 export type TipoDescuento = 0 | 1 | 2
 
@@ -867,8 +1054,8 @@ export type TipoMensajeWhatsApp = 'Texto' | 'Imagen' | 'Documento' | 'Audio' | '
 /** Ingreso = 0 · Egreso = 1 */
 export type TipoMovimientoCaja = 0 | 1
 
-/** SolicitudAprobacion = 0 · PresupuestoEnviado = 1 · OrdenLista = 2 · PedidoLimaRecibido = 3 · CitaConfirmada = 4 · OrdenAsignada = 5 · ComprobanteSunat = 6 */
-export type TipoNotificacion = 0 | 1 | 2 | 3 | 4 | 5 | 6
+/** SolicitudAprobacion = 0 · PresupuestoEnviado = 1 · OrdenLista = 2 · PedidoLimaRecibido = 3 · CitaConfirmada = 4 · OrdenAsignada = 5 · ComprobanteSunat = 6 · BorradorTecnicoEnviado = 7 · BorradorTecnicoRevisado = 8 */
+export type TipoNotificacion = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
 
 /** Repuesto = 0 · Vehiculo = 1 */
 export type TipoProducto = 0 | 1
@@ -1115,7 +1302,7 @@ export type ProductoResponse = {
   categoriaNombre: string
   activo: boolean
   fechaCreacion: string
-  costo: number
+  costo: number | null
   stockMinimoEfectivo: number
   marca: string | null
   fotoUrl: string | null
@@ -1179,7 +1366,7 @@ export type MotoResponse = {
   color: string | null
   dua: string | null
   itemDua: string | null
-  costoUnitario: number
+  costoUnitario: number | null
   estado: string
   estadoId: number
   fechaIngreso: string

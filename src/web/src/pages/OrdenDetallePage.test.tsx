@@ -190,6 +190,7 @@ describe('OrdenDetallePage — fecha real de entrega y cierre', () => {
         permisos: ['ordenes.ver', 'ventas.ver'],
       }),
       'GET /ordenes-servicio/o1': () => liquidada,
+      'GET /ordenes-servicio/o1/borradores': () => [],
     })
 
     montar(<OrdenDetallePage />, { ruta: '/ordenes/o1', patron: '/ordenes/:id' })

@@ -12,6 +12,7 @@ import { ModalEditarItemOrden } from '../components/ModalEditarItemOrden'
 import { ModalEditarOrden } from '../components/ModalEditarOrden'
 import { ModalAsignarTecnico } from '../components/ModalAsignarTecnico'
 import { PanelAprobaciones } from '../components/PanelAprobaciones'
+import { PanelBorradoresTecnico } from '../components/PanelBorradoresTecnico'
 import { ModalFotosOrden } from '../components/ModalFotosOrden'
 import { ModalFormatoAtencion } from '../components/ModalFormatoAtencion'
 import { ModalYamahaMock } from '../components/ModalYamahaMock'
@@ -245,7 +246,7 @@ export function OrdenDetallePage() {
       id: datos.id,
       datos: {
         diagnostico: diagnosticoActual,
-        tecnicoAsignadoId: datos.tecnicoAsignadoId,
+        tecnicoAsignadoId: puedeAsignar ? datos.tecnicoAsignadoId : null,
         observaciones: null,
         solucion: solucion || null,
       },
@@ -412,6 +413,14 @@ export function OrdenDetallePage() {
                 {itemsBloqueados}
               </p>
             )}
+            {soloTecnico && !puedeAgregarItems && (
+              <p className="texto-secundario" style={{ marginTop: 12 }}>
+                Los ítems oficiales los gestiona Recepción o Gerencia. Registra repuestos, materiales, trabajos y
+                observaciones en «Borradores y notas del técnico».
+              </p>
+            )}
+
+            <PanelBorradoresTecnico orden={datos} />
 
             {veCobro && (
               <>
@@ -775,6 +784,11 @@ export function OrdenDetallePage() {
         abierto={modalFotos}
         ordenServicioId={datos.id}
         numeroOrden={datos.numeroOrden}
+        puedeSubir={datos.estadoId !== ESTADO.cancelada && !(soloTecnico && datos.estadoId === ESTADO.entregada)}
+        puedeEliminar={(foto) =>
+          !esEstadoTerminal(datos.estadoId) &&
+          (sesion.esGerencia || (!soloTecnico ? true : foto.usuarioId === sesion.usuario?.id))
+        }
         onCerrar={() => setModalFotos(false)}
       />
 

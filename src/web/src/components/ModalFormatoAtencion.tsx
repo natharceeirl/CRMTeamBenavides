@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Button, Modal, Table, type TableProps } from 'antd'
 import { useFormatoAtencionOrden } from '../api/ordenes'
 import type { FormatoAtencionItemDto } from '../api/tipos'
+import { useSesion } from '../auth/sesion'
+import { PERMISOS } from '../auth/acceso'
 import { AvisoError } from './AvisoError'
 import { EtiquetaEstado } from './EtiquetaEstado'
 import { entero, fechaHoraConAnio, importe, nombreDeEnum, soles } from '../utils/formato'
@@ -44,6 +46,9 @@ const fila = (etiqueta: string, valor: string | number | null | undefined) =>
 
 /** Vista previa del formato de atención; la hoja para imprimir se arma con los mismos datos. */
 export function ModalFormatoAtencion({ abierto, ordenServicioId, onCerrar }: Readonly<Props>) {
+  const sesion = useSesion()
+  const veCobro =
+    sesion.esCliente || sesion.tieneAlgunPermiso([PERMISOS.ventasVer, PERMISOS.ventasCrear, PERMISOS.cajaConsultar])
   const query = useFormatoAtencionOrden(abierto ? ordenServicioId : null)
   const datos = query.data
   const [errorImpresion, setErrorImpresion] = useState<unknown>(null)
@@ -53,7 +58,7 @@ export function ModalFormatoAtencion({ abierto, ordenServicioId, onCerrar }: Rea
   const handleImprimir = () => {
     if (!datos) return
     setErrorImpresion(null)
-    abrirDocumento(async () => htmlFormatoAtencion(datos)).catch(setErrorImpresion)
+    abrirDocumento(async () => htmlFormatoAtencion(datos, { mostrarCobro: veCobro })).catch(setErrorImpresion)
   }
 
   const unidadMedida = datos?.unidad.tipoMedidor === 'Horas' ? 'h' : 'km'
@@ -185,14 +190,18 @@ export function ModalFormatoAtencion({ abierto, ordenServicioId, onCerrar }: Rea
                 <div className="etiqueta">Total</div>
                 <div className="valor total">{soles(datos.financiero.total)}</div>
               </div>
-              <div>
-                <div className="etiqueta">Pagado</div>
-                <div className="valor">{soles(datos.financiero.totalPagado)}</div>
-              </div>
-              <div>
-                <div className="etiqueta">Saldo</div>
-                <div className="valor">{soles(datos.financiero.saldoPendiente)}</div>
-              </div>
+              {veCobro && (
+                <>
+                  <div>
+                    <div className="etiqueta">Pagado</div>
+                    <div className="valor">{soles(datos.financiero.totalPagado)}</div>
+                  </div>
+                  <div>
+                    <div className="etiqueta">Saldo</div>
+                    <div className="valor">{soles(datos.financiero.saldoPendiente)}</div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </>

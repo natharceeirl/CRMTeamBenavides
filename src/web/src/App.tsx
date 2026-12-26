@@ -2,7 +2,7 @@ import { lazy, Suspense, type ComponentType } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { RutaProtegida } from './auth/RutaProtegida'
 import { RutaConPermiso } from './auth/RutaConPermiso'
-import { ACCESO_CHATBOT, ACCESO_ORDENES, ACCESO_PORTAL, PERMISOS } from './auth/acceso'
+import { ACCESO_APROBACIONES, ACCESO_CHATBOT, ACCESO_ORDENES, ACCESO_PORTAL, PERMISOS } from './auth/acceso'
 import { AppLayout } from './layout/AppLayout'
 import { LoginPage } from './pages/LoginPage'
 
@@ -111,7 +111,7 @@ export default function App() {
           <Route element={<RutaConPermiso permiso={PERMISOS.usuariosVer} />}>
             <Route path="usuarios" element={<UsuariosPage />} />
           </Route>
-          <Route element={<RutaConPermiso permiso={PERMISOS.ordenesAprobarGerencia} />}>
+          <Route element={<RutaConPermiso {...ACCESO_APROBACIONES} />}>
             <Route path="aprobaciones" element={<AprobacionesPage />} />
           </Route>
           <Route element={<RutaConPermiso permiso={PERMISOS.cajaConsultar} />}>

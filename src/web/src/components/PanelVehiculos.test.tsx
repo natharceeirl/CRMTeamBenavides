@@ -96,4 +96,17 @@ describe('motos del inventario', () => {
     const venta = JSON.parse(String(llamadas.find((llamada) => llamada.metodo === 'POST' && llamada.ruta === '/ventas')?.cuerpo))
     expect(venta.detalles[0]).toMatchObject({ productoId: 'm1', cantidad: 1, unidadesInventarioIds: ['u1'] })
   })
+
+  it('el técnico no ve el costo unitario de las motos aunque consulte inventario', async () => {
+    apiFalsa({
+      ...usuarioConSesion({ roles: ['Tecnico'], permisos: ['inventario.ver'] }),
+      'GET /productos': () => [{ ...modelo, costo: null }],
+      'GET /motos': () => [{ ...moto, costoUnitario: null }],
+    })
+    montar(<PanelVehiculos />)
+
+    expect(await screen.findByText('ME1YB125A001')).toBeTruthy()
+    expect(screen.getByText('Compra CP-000004')).toBeTruthy()
+    expect(screen.queryByText(/Costo/i)).toBeNull()
+  })
 })

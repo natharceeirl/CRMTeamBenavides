@@ -40,6 +40,12 @@ export function PanelVehiculos() {
   const puedeEditar = tienePermiso(PERMISOS.inventarioEditar)
   const puedeIngresar = tienePermiso(PERMISOS.inventarioAjustar)
   const puedeDarDeBaja = tienePermiso(PERMISOS.inventarioEliminar)
+  const veCosto =
+    puedeEditar ||
+    puedeIngresar ||
+    tienePermiso(PERMISOS.comprasVer) ||
+    tienePermiso(PERMISOS.comprasRegistrar) ||
+    tienePermiso(PERMISOS.reportesVerFinancieros)
   const darDeBaja = useDarDeBajaModelo()
 
   const [estado, setEstado] = useState<number | undefined>(ESTADO_MOTO.enStock)
@@ -150,7 +156,9 @@ export function PanelVehiculos() {
       render: (_, moto) => (
         <>
           {moto.numeroCompra ? `Compra ${moto.numeroCompra}` : 'Inventario inicial'}
-          <div className="texto-secundario">Costo {soles(moto.costoUnitario)} sin IGV</div>
+          {veCosto && moto.costoUnitario != null && (
+            <div className="texto-secundario">Costo {soles(moto.costoUnitario)} sin IGV</div>
+          )}
         </>
       ),
     },

@@ -17,10 +17,12 @@ const tecnico = sesionCon(
   [
     PERMISOS.ordenesVerAsignadas,
     PERMISOS.ordenesDiagnostico,
-    PERMISOS.ordenesAgregarItems,
+    PERMISOS.ordenesBorradoresCrear,
     PERMISOS.ordenesCambiarEstado,
     PERMISOS.unidadesVer,
     PERMISOS.inventarioVer,
+    PERMISOS.serviciosVer,
+    PERMISOS.citasVer,
   ],
 )
 

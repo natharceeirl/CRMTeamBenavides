@@ -31,6 +31,10 @@ export const PERMISOS = {
   ordenesAsignarTecnico: 'ordenes.asignar_tecnico',
   ordenesAprobarGerencia: 'ordenes.aprobar_gerencia',
   ordenesAgregarItems: 'ordenes.agregar_items',
+  ordenesBorradoresCrear: 'ordenes.borradores_crear',
+  ordenesBorradoresVerTodos: 'ordenes.borradores_ver_todos',
+  ordenesBorradoresRevisar: 'ordenes.borradores_revisar',
+  ordenesBorradoresAplicar: 'ordenes.borradores_aplicar',
   preciosModificar: 'precios.modificar',
   serviciosVer: 'servicios.ver',
   serviciosCrear: 'servicios.crear',
@@ -134,6 +138,14 @@ export const ACCESO_ORDENES: Acceso = {
   permisos: [PERMISOS.ordenesVerTodas, PERMISOS.ordenesVerAsignadas],
 }
 
+export const ACCESO_APROBACIONES: Acceso = {
+  permisos: [
+    PERMISOS.ordenesAprobarGerencia,
+    PERMISOS.ordenesBorradoresVerTodos,
+    PERMISOS.ordenesBorradoresRevisar,
+  ],
+}
+
 /** La bandeja del chatbot no tiene permiso propio en el backend: se limita por rol. */
 export const ACCESO_CHATBOT: Acceso = {
   roles: ['Gerencia/Admin', 'Admin', 'Recepcion', 'Recepción'],
@@ -143,7 +155,7 @@ export const ACCESO_CHATBOT: Acceso = {
 export const enlaces: EnlaceMenu[] = [
   { ruta: '/portal', texto: 'Mi Portal', exacto: true, permiso: PERMISOS.portalAcceso },
   { ruta: '/', texto: 'Tablero', exacto: true, permiso: PERMISOS.reportesVerOperativos },
-  { ruta: '/aprobaciones', texto: 'Aprobaciones', permiso: PERMISOS.ordenesAprobarGerencia },
+  { ruta: '/aprobaciones', texto: 'Aprobaciones', ...ACCESO_APROBACIONES },
   { ruta: '/ordenes', texto: 'Órdenes', ...ACCESO_ORDENES },
   { ruta: '/citas', texto: 'Agenda', permiso: PERMISOS.citasVer },
   { ruta: '/clientes', texto: 'Clientes', permiso: PERMISOS.clientesVer },

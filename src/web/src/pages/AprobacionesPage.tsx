@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Button, Input, Modal, Select, Table, Tabs, type TableProps } from 'antd'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { BarraSuperior } from '../components/BarraSuperior'
 import { AvisoError } from '../components/AvisoError'
 import { EtiquetaEstado, type TonoEstado } from '../components/EtiquetaEstado'
+import { PanelRevisionBorradores } from '../components/PanelRevisionBorradores'
 import {
   ENTIDAD_APROBACION,
   nombresEntidadAprobacion,
@@ -12,7 +13,10 @@ import {
   useResolverAprobacion,
   type SolicitudAprobacionResponse,
 } from '../api/aprobaciones'
+import { ESTADO_BORRADOR, useBorradoresBandeja } from '../api/borradores'
 import { GERENCIA, nombresGerencia } from '../api/ordenes'
+import { useSesion } from '../auth/sesion'
+import { PERMISOS } from '../auth/acceso'
 import { fechaHora, soles } from '../utils/formato'
 
 const tonoEstado: Record<number, TonoEstado> = {
@@ -85,14 +89,32 @@ type Decision = { solicitud: SolicitudAprobacionResponse; estado: number }
  * pedido a Lima llega aquí y deja bloqueada la operación hasta que se decida.
  */
 export function AprobacionesPage() {
-  const [pestana, setPestana] = useState('pendientes')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { tienePermiso } = useSesion()
+  const veBorradores = tienePermiso(PERMISOS.ordenesBorradoresVerTodos)
+  const tabParam = searchParams.get('tab')
+  const pestana =
+    tabParam === 'borradores' && veBorradores
+      ? 'borradores'
+      : tabParam === 'historial'
+        ? 'historial'
+        : 'pendientes'
   const [entidad, setEntidad] = useState<string | undefined>()
   const [estado, setEstado] = useState<number | undefined>()
   const pendientes = useAprobacionesPendientes()
   const historial = useHistorialAprobaciones({ entidad, estado }, pestana === 'historial')
+  const borradoresPendientes = useBorradoresBandeja({ estado: ESTADO_BORRADOR.enviadoRevision }, veBorradores)
   const resolver = useResolverAprobacion()
   const [decision, setDecision] = useState<Decision | null>(null)
   const [observaciones, setObservaciones] = useState('')
+
+  const cambiarPestana = (clave: string) => {
+    if (clave === 'borradores' || clave === 'historial') {
+      setSearchParams({ tab: clave }, { replace: true })
+    } else if (searchParams.has('tab')) {
+      setSearchParams({}, { replace: true })
+    }
+  }
 
   const rechazando = decision?.estado === GERENCIA.rechazado
 
@@ -159,7 +181,7 @@ export function AprobacionesPage() {
         <AvisoError error={pendientes.error ?? historial.error} />
         <Tabs
           activeKey={pestana}
-          onChange={setPestana}
+          onChange={cambiarPestana}
           items={[
             {
               key: 'pendientes',
@@ -175,6 +197,15 @@ export function AprobacionesPage() {
                 />
               ),
             },
+            ...(veBorradores
+              ? [
+                  {
+                    key: 'borradores',
+                    label: `Revisión de borradores técnicos${borradoresPendientes.data?.length ? ` (${borradoresPendientes.data.length})` : ''}`,
+                    children: <PanelRevisionBorradores />,
+                  },
+                ]
+              : []),
             {
               key: 'historial',
               label: 'Historial',
