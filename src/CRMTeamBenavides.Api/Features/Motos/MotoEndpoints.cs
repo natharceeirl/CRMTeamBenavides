@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using CRMTeamBenavides.Api.Configuration.Autorizacion;
+using CRMTeamBenavides.Api.Features.Inventario;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Domain.Entities;
+using Microsoft.AspNetCore.Authorization;
 
 namespace CRMTeamBenavides.Api.Features.Motos;
 
@@ -15,9 +17,14 @@ public static class MotoEndpoints
             Guid? productoId,
             EstadoUnidadInventario? estado,
             string? busqueda,
+            ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
             MotosService service,
             CancellationToken ct) =>
-            Results.Ok(await service.ListarAsync(productoId, estado, busqueda, ct)))
+        {
+            var incluirCostos = (await autorizacion.AuthorizeAsync(user, InventarioEndpoints.PoliticaVerCostos)).Succeeded;
+            return Results.Ok(await service.ListarAsync(productoId, estado, busqueda, ct, incluirCostos));
+        })
         .RequireAuthorization(PermisosDefinidos.InventarioVer)
         .WithName("GetMotos");
 

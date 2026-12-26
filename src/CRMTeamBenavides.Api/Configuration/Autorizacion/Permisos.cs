@@ -34,6 +34,10 @@ public static class PermisosDefinidos
     public const string OrdenesAsignarTecnico = "ordenes.asignar_tecnico";
     public const string OrdenesAprobarGerencia = "ordenes.aprobar_gerencia";
     public const string OrdenesAgregarItems = "ordenes.agregar_items";
+    public const string OrdenesBorradoresCrear = "ordenes.borradores_crear";
+    public const string OrdenesBorradoresVerTodos = "ordenes.borradores_ver_todos";
+    public const string OrdenesBorradoresRevisar = "ordenes.borradores_revisar";
+    public const string OrdenesBorradoresAplicar = "ordenes.borradores_aplicar";
     public const string PreciosModificar = "precios.modificar";
 
     // Inventario y Repuestos
@@ -104,6 +108,7 @@ public static class PermisosDefinidos
         UnidadesVer, UnidadesCrear, UnidadesEditar, UnidadesEliminar,
         OrdenesVerTodas, OrdenesVerAsignadas, OrdenesCrear, OrdenesEditar, OrdenesEditarIdentificacion, OrdenesDiagnostico,
         OrdenesCambiarEstado, OrdenesAsignarTecnico, OrdenesAprobarGerencia, OrdenesAgregarItems,
+        OrdenesBorradoresCrear, OrdenesBorradoresVerTodos, OrdenesBorradoresRevisar, OrdenesBorradoresAplicar,
         PreciosModificar,
         InventarioVer, InventarioCrear, InventarioEditar, InventarioAjustar, InventarioEliminar,
         ServiciosVer, ServiciosCrear, ServiciosEditar, ServiciosEliminar,

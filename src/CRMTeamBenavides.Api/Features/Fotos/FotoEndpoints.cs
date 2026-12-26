@@ -10,6 +10,8 @@ namespace CRMTeamBenavides.Api.Features.Fotos;
 
 public static class FotoEndpoints
 {
+    public const string PoliticaGestionarFotos = "PoliticaGestionarFotos";
+
     public static void MapFotoEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/ordenes-servicio/{id:guid}/fotos")
@@ -58,11 +60,12 @@ public static class FotoEndpoints
                 ServiceResultStatus.Success => Results.Created(
                     $"/api/ordenes-servicio/{id}/fotos/{result.Data!.Id}", result.Data),
                 ServiceResultStatus.NotFound => Results.NotFound(new { error = result.Error }),
-                ServiceResultStatus.Forbidden => Results.Forbid(),
+                ServiceResultStatus.Forbidden => Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status403Forbidden),
                 ServiceResultStatus.ValidationError => Results.BadRequest(new { error = result.Error }),
                 _ => Results.Problem(result.Error ?? "Error al subir la fotografía.")
             };
         })
+        .RequireAuthorization(PoliticaGestionarFotos)
         .DisableAntiforgery()
         .WithName("SubirFotoOrdenServicio");
 
@@ -169,11 +172,13 @@ public static class FotoEndpoints
             return result.Status switch
             {
                 ServiceResultStatus.Success => Results.NoContent(),
-                ServiceResultStatus.NotFound => Results.NotFound(),
-                ServiceResultStatus.Forbidden => Results.Forbid(),
+                ServiceResultStatus.NotFound => Results.NotFound(new { error = result.Error }),
+                ServiceResultStatus.Forbidden => Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status403Forbidden),
+                ServiceResultStatus.ValidationError => Results.BadRequest(new { error = result.Error }),
                 _ => Results.Problem()
             };
         })
+        .RequireAuthorization(PoliticaGestionarFotos)
         .WithName("EliminarFotoOrdenServicio");
     }
 }

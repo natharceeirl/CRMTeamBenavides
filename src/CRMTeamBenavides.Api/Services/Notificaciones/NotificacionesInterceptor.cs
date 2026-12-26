@@ -78,6 +78,7 @@ public sealed class NotificacionesInterceptor : SaveChangesInterceptor
 public static class DetectorNotificaciones
 {
     public const string EntidadAprobaciones = "Aprobaciones";
+    public const string EntidadBorradoresTrabajo = "BorradorTrabajo";
     public const string EntidadOrden = "OrdenServicio";
     public const string EntidadCita = "Cita";
     public const string EntidadPedidoLima = "PedidoLima";
@@ -86,6 +87,9 @@ public static class DetectorNotificaciones
 
     /// <summary>Gerencia aprobó o rechazó una solicitud: se avisa a quien la pidió.</summary>
     private sealed record Resolucion(SolicitudAprobacion Solicitud);
+
+    /// <summary>Gerencia revisó (observó, aprobó o rechazó) un borrador técnico.</summary>
+    private sealed record RevisionBorrador(BorradorTrabajoOrden Borrador);
 
     public static async Task AgregarAsync(ApplicationDbContext contexto, CancellationToken ct)
     {
@@ -127,12 +131,24 @@ public static class DetectorNotificaciones
                 case Cita cita when PasaA(entrada, nameof(Cita.Estado), EstadoCita.Confirmada):
                     eventos.Add(new Evento(TipoNotificacion.CitaConfirmada, cita));
                     break;
+
+                case BorradorTrabajoOrden borrador when borrador.Activo:
+                    if (PasaA(entrada, nameof(BorradorTrabajoOrden.Estado), EstadoBorradorTrabajo.EnviadoRevision))
+                    {
+                        eventos.Add(new Evento(TipoNotificacion.BorradorTecnicoEnviado, borrador));
+                    }
+                    else if (SeRevisaBorrador(entrada) && borrador.TecnicoAutorId != borrador.UsuarioRevisorId)
+                    {
+                        eventos.Add(new Evento(TipoNotificacion.BorradorTecnicoRevisado, new RevisionBorrador(borrador)));
+                    }
+                    break;
             }
         }
 
         if (eventos.Count == 0) return;
 
         List<Guid>? aprobadores = null;
+        List<Guid>? revisoresBorradores = null;
         foreach (var evento in eventos)
         {
             switch (evento.Entidad)
@@ -144,6 +160,15 @@ public static class DetectorNotificaciones
 
                 case Resolucion resolucion:
                     await NotificarResolucionAsync(contexto, resolucion.Solicitud, ct);
+                    break;
+
+                case BorradorTrabajoOrden borrador when evento.Tipo == TipoNotificacion.BorradorTecnicoEnviado:
+                    revisoresBorradores ??= await RevisoresBorradoresAsync(contexto, ct);
+                    await NotificarBorradorEnviadoAsync(contexto, borrador, revisoresBorradores, ct);
+                    break;
+
+                case RevisionBorrador revision:
+                    await NotificarBorradorRevisadoAsync(contexto, revision.Borrador, ct);
                     break;
 
                 case OrdenServicio orden when evento.Tipo == TipoNotificacion.OrdenLista:
@@ -239,6 +264,100 @@ public static class DetectorNotificaciones
             .Select(ur => ur.UsuarioId)
             .Distinct()
             .ToListAsync(ct);
+
+    /// <summary>Quienes revisan borradores técnicos: Gerencia/Admin o roles con ordenes.borradores_revisar.</summary>
+    private static Task<List<Guid>> RevisoresBorradoresAsync(ApplicationDbContext contexto, CancellationToken ct) =>
+        contexto.UsuarioRoles.AsNoTracking()
+            .Where(ur => ur.Rol.Activo && ur.Usuario.Activo
+                && (ur.Rol.Nombre == RolesDefinidos.GerenciaAdmin
+                    || ur.Rol.RolPermisos.Any(rp => rp.Permiso.Activo && rp.Permiso.Codigo == PermisosDefinidos.OrdenesBorradoresRevisar)))
+            .Select(ur => ur.UsuarioId)
+            .Distinct()
+            .ToListAsync(ct);
+
+    private static bool SeRevisaBorrador(EntityEntry entrada)
+    {
+        if (entrada.State != EntityState.Modified) return false;
+        var estado = entrada.Property(nameof(BorradorTrabajoOrden.Estado));
+        return estado.IsModified
+            && Equals(estado.OriginalValue, EstadoBorradorTrabajo.EnviadoRevision)
+            && estado.CurrentValue is EstadoBorradorTrabajo.Observado
+                or EstadoBorradorTrabajo.Aprobado
+                or EstadoBorradorTrabajo.Rechazado;
+    }
+
+    private static async Task NotificarBorradorEnviadoAsync(
+        ApplicationDbContext contexto,
+        BorradorTrabajoOrden borrador,
+        List<Guid> revisores,
+        CancellationToken ct)
+    {
+        var destinatarios = revisores.Where(id => id != borrador.TecnicoAutorId).ToList();
+        if (destinatarios.Count == 0) return;
+
+        var numeroOrden = contexto.OrdenesServicio.Local.FirstOrDefault(o => o.Id == borrador.OrdenServicioId)?.NumeroOrden
+            ?? await contexto.OrdenesServicio.AsNoTracking()
+                .Where(o => o.Id == borrador.OrdenServicioId)
+                .Select(o => o.NumeroOrden)
+                .FirstOrDefaultAsync(ct)
+            ?? "OS";
+
+        var autorNombre = await contexto.Usuarios.AsNoTracking()
+            .Where(u => u.Id == borrador.TecnicoAutorId)
+            .Select(u => u.NombreCompleto)
+            .FirstOrDefaultAsync(ct);
+
+        var quien = string.IsNullOrWhiteSpace(autorNombre) ? string.Empty : $" · {autorNombre}";
+        var mensaje = $"{numeroOrden} · Borrador #{borrador.NumeroSecuencia}{quien}";
+
+        foreach (var usuarioId in destinatarios)
+        {
+            Agregar(
+                contexto,
+                usuarioId,
+                TipoNotificacion.BorradorTecnicoEnviado,
+                "Borrador técnico por revisar",
+                mensaje,
+                EntidadBorradoresTrabajo,
+                borrador.Id);
+        }
+    }
+
+    private static async Task NotificarBorradorRevisadoAsync(
+        ApplicationDbContext contexto,
+        BorradorTrabajoOrden borrador,
+        CancellationToken ct)
+    {
+        var numeroOrden = contexto.OrdenesServicio.Local.FirstOrDefault(o => o.Id == borrador.OrdenServicioId)?.NumeroOrden
+            ?? await contexto.OrdenesServicio.AsNoTracking()
+                .Where(o => o.Id == borrador.OrdenServicioId)
+                .Select(o => o.NumeroOrden)
+                .FirstOrDefaultAsync(ct)
+            ?? "OS";
+
+        var titulo = borrador.Estado switch
+        {
+            EstadoBorradorTrabajo.Aprobado => "Borrador técnico aprobado",
+            EstadoBorradorTrabajo.Observado => "Borrador técnico observado",
+            EstadoBorradorTrabajo.Rechazado => "Borrador técnico rechazado",
+            _ => "Borrador técnico revisado"
+        };
+
+        var mensaje = $"{numeroOrden} · Borrador #{borrador.NumeroSecuencia}";
+        if (!string.IsNullOrWhiteSpace(borrador.MotivoRevision))
+        {
+            mensaje += $" · {borrador.MotivoRevision.Trim()}";
+        }
+
+        Agregar(
+            contexto,
+            borrador.TecnicoAutorId,
+            TipoNotificacion.BorradorTecnicoRevisado,
+            titulo,
+            mensaje,
+            EntidadOrden,
+            borrador.OrdenServicioId);
+    }
 
     /// <summary>
     /// Una solicitud nueva avisa a cada aprobador, salvo a quien la pidió. Mientras

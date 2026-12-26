@@ -6,6 +6,7 @@ using CRMTeamBenavides.Api.Configuration;
 using CRMTeamBenavides.Api.Configuration.Autorizacion;
 using CRMTeamBenavides.Api.Features.Auditoria;
 using CRMTeamBenavides.Api.Features.Auth;
+using CRMTeamBenavides.Api.Features.BorradoresTrabajo;
 using CRMTeamBenavides.Api.Features.CajaChica;
 using CRMTeamBenavides.Api.Features.CategoriasProducto;
 using CRMTeamBenavides.Api.Features.Clientes;
@@ -188,6 +189,33 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(OrdenServicioEndpoints.PoliticaVerOrdenes, policy =>
         policy.Requirements.Add(new PermissionRequirement(PermisosDefinidos.OrdenesVerTodas, PermisosDefinidos.OrdenesVerAsignadas)));
 
+    options.AddPolicy(OrdenServicioEndpoints.PoliticaVerPagosOrden, policy =>
+        policy.Requirements.Add(new PermissionRequirement(
+            PermisosDefinidos.VentasVer,
+            PermisosDefinidos.VentasCrear,
+            PermisosDefinidos.CajaConsultar,
+            PermisosDefinidos.PortalAcceso)));
+
+    options.AddPolicy(FotoEndpoints.PoliticaGestionarFotos, policy =>
+        policy.Requirements.Add(new PermissionRequirement(
+            PermisosDefinidos.OrdenesCrear,
+            PermisosDefinidos.OrdenesEditar,
+            PermisosDefinidos.OrdenesDiagnostico,
+            PermisosDefinidos.OrdenesCambiarEstado)));
+
+    options.AddPolicy(InventarioEndpoints.PoliticaVerCostos, policy =>
+        policy.Requirements.Add(new PermissionRequirement(
+            PermisosDefinidos.InventarioEditar,
+            PermisosDefinidos.InventarioAjustar,
+            PermisosDefinidos.ComprasVer,
+            PermisosDefinidos.ComprasRegistrar,
+            PermisosDefinidos.ReportesVerFinancieros)));
+
+    options.AddPolicy(BorradorTrabajoEndpoints.PoliticaVerBorradoresOrden, policy =>
+        policy.Requirements.Add(new PermissionRequirement(
+            PermisosDefinidos.OrdenesBorradoresCrear,
+            PermisosDefinidos.OrdenesBorradoresVerTodos)));
+
     options.AddPolicy(OrdenServicioEndpoints.PoliticaAprobacionCliente, policy =>
         policy.Requirements.Add(new PermissionRequirement(
             PermisosDefinidos.OrdenesEditar,
@@ -231,6 +259,7 @@ builder.Services.AddScoped<IRolService, RolService>();
 builder.Services.AddScoped<IPermisoService, PermisoService>();
 builder.Services.AddScoped<IUsuarioService, UsuarioService>();
 builder.Services.AddScoped<IOrdenServicioService, OrdenServicioService>();
+builder.Services.AddScoped<IBorradorTrabajoService, BorradorTrabajoService>();
 builder.Services.AddScoped<ICategoriaProductoService, CategoriaProductoService>();
 builder.Services.AddScoped<IInventarioService, InventarioService>();
 builder.Services.AddScoped<MotosService>();
@@ -454,6 +483,7 @@ app.MapRolEndpoints();
 app.MapPermisoEndpoints();
 app.MapUsuarioEndpoints();
 app.MapOrdenServicioEndpoints();
+app.MapBorradorTrabajoEndpoints();
 app.MapCategoriaProductoEndpoints();
 app.MapInventarioEndpoints();
 app.MapMotoEndpoints();

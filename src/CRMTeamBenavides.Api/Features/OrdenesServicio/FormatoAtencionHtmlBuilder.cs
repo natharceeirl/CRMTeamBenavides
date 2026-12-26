@@ -6,7 +6,7 @@ namespace CRMTeamBenavides.Api.Features.OrdenesServicio;
 
 public static class FormatoAtencionHtmlBuilder
 {
-    public static string BuildHtml(FormatoAtencionResponse data)
+    public static string BuildHtml(FormatoAtencionResponse data, bool incluirCobro = true)
     {
         var sb = new StringBuilder();
         sb.AppendLine("<!DOCTYPE html>");
@@ -204,9 +204,12 @@ public static class FormatoAtencionHtmlBuilder
         sb.AppendLine($"        <tr class=\"total-row\"><td>TOTAL:</td><td class=\"text-right\">S/ {data.Financiero.Total:N2}</td></tr>");
         if (data.Financiero.SubtotalGratuito > 0)
             sb.AppendLine($"        <tr><td>Op. Gratuitas (no se cobran):</td><td class=\"text-right\">S/ {data.Financiero.SubtotalGratuito:N2}</td></tr>");
-        if (data.Financiero.TotalPagado > 0)
-            sb.AppendLine($"        <tr><td style=\"color: #059669; font-weight: 600;\">Pagado / Adelanto:</td><td class=\"text-right\" style=\"color: #059669; font-weight: 600;\">S/ {data.Financiero.TotalPagado:N2}</td></tr>");
-        sb.AppendLine($"        <tr><td style=\"color: #dc2626; font-weight: 700;\">SALDO PENDIENTE:</td><td class=\"text-right\" style=\"color: #dc2626; font-weight: 700;\">S/ {data.Financiero.SaldoPendiente:N2}</td></tr>");
+        if (incluirCobro)
+        {
+            if (data.Financiero.TotalPagado > 0)
+                sb.AppendLine($"        <tr><td style=\"color: #059669; font-weight: 600;\">Pagado / Adelanto:</td><td class=\"text-right\" style=\"color: #059669; font-weight: 600;\">S/ {data.Financiero.TotalPagado:N2}</td></tr>");
+            sb.AppendLine($"        <tr><td style=\"color: #dc2626; font-weight: 700;\">SALDO PENDIENTE:</td><td class=\"text-right\" style=\"color: #dc2626; font-weight: 700;\">S/ {data.Financiero.SaldoPendiente:N2}</td></tr>");
+        }
         sb.AppendLine("      </table>");
         sb.AppendLine("    </div>");
 

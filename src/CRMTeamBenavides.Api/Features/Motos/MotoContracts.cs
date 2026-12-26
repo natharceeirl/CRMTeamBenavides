@@ -25,7 +25,7 @@ public record MotoResponse(
     string? Color,
     string? Dua,
     string? ItemDua,
-    decimal CostoUnitario,
+    decimal? CostoUnitario,
     string Estado,
     int EstadoId,
     DateTime FechaIngreso,

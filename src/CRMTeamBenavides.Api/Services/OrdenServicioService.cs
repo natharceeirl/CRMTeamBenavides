@@ -194,7 +194,7 @@ public class OrdenServicioService : IOrdenServicioService
                 descendente)
         };
 
-        return ordenada.Select(MapToResponse).ToList();
+        return ordenada.Select(o => MapToResponse(o, ocultarFinanciero: soloTecnicoId.HasValue)).ToList();
     }
 
     public async Task<ServiceResult<OrdenServicioDetalleResponse>> GetByIdAsync(
@@ -237,7 +237,8 @@ public class OrdenServicioService : IOrdenServicioService
             return ServiceResult<OrdenServicioDetalleResponse>.NotFound();
         }
 
-        return ServiceResult<OrdenServicioDetalleResponse>.Success(MapToDetalleResponse(orden));
+        return ServiceResult<OrdenServicioDetalleResponse>.Success(
+            MapToDetalleResponse(orden, ocultarFinanciero: soloTecnicoId.HasValue));
     }
 
     public async Task<ServiceResult<OrdenServicioResponse>> CreateAperturaAsync(
@@ -630,7 +631,8 @@ public class OrdenServicioService : IOrdenServicioService
         Guid id,
         RegistrarDiagnosticoRequest request,
         Guid? soloTecnicoId = null,
-        Guid? usuarioId = null)
+        Guid? usuarioId = null,
+        bool puedeAsignarTecnico = false)
     {
         if (string.IsNullOrWhiteSpace(request.Diagnostico))
         {
@@ -666,14 +668,30 @@ public class OrdenServicioService : IOrdenServicioService
             return ServiceResult<OrdenServicioResponse>.Invalid(motivoEntrega);
         }
 
-        if (request.TecnicoAsignadoId.HasValue)
+        if (request.TecnicoAsignadoId.HasValue && request.TecnicoAsignadoId.Value != orden.TecnicoAsignadoId)
         {
+            if (soloTecnicoId.HasValue || !puedeAsignarTecnico)
+            {
+                return ServiceResult<OrdenServicioResponse>.Forbidden(
+                    "No tiene autorización para asignar o reasignar el técnico de la orden.");
+            }
+
             var tecnico = await _userManager.Users
                 .FirstOrDefaultAsync(u => u.Id == request.TecnicoAsignadoId.Value && u.Activo);
 
             if (tecnico is null)
             {
                 return ServiceResult<OrdenServicioResponse>.Invalid("El técnico asignado no existe o está inactivo.");
+            }
+
+            var tieneRolTecnico = await _context.UsuarioRoles
+                .Where(ur => ur.UsuarioId == tecnico.Id && ur.Rol.Activo)
+                .AnyAsync(ur => ur.Rol.Nombre == RolesDefinidos.Tecnico);
+
+            if (!tieneRolTecnico)
+            {
+                return ServiceResult<OrdenServicioResponse>.Invalid(
+                    $"{tecnico.NombreCompleto} no tiene el rol Técnico: no se le puede asignar la orden.");
             }
 
             orden.TecnicoAsignadoId = request.TecnicoAsignadoId.Value;
@@ -715,11 +733,12 @@ public class OrdenServicioService : IOrdenServicioService
             orden.TipoFalla = request.TipoFalla.Value;
         }
 
+        if (usuarioId.HasValue) orden.ModificadoPorId = usuarioId;
         orden.FechaModificacion = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
 
-        return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden));
+        return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden, ocultarFinanciero: soloTecnicoId.HasValue));
     }
 
     public async Task<ServiceResult<OrdenServicioResponse>> ActualizarAsync(
@@ -1249,9 +1268,10 @@ public class OrdenServicioService : IOrdenServicioService
             return ServiceResult<DetalleServicioResponse>.NotFound();
         }
 
-        if (soloTecnicoId.HasValue && orden.TecnicoAsignadoId != soloTecnicoId.Value)
+        if (soloTecnicoId.HasValue)
         {
-            return ServiceResult<DetalleServicioResponse>.Forbidden("No tiene autorización para modificar órdenes asignadas a otro técnico.");
+            return ServiceResult<DetalleServicioResponse>.Forbidden(
+                "El rol Técnico no puede modificar directamente los ítems oficiales de la orden. Registre los conceptos mediante Borradores y notas del técnico.");
         }
 
         if (orden.Estado == EstadoOrdenServicio.Entregada || orden.Estado == EstadoOrdenServicio.Cancelada)
@@ -1301,11 +1321,15 @@ public class OrdenServicioService : IOrdenServicioService
                 return ServiceResult<DetalleServicioResponse>.Invalid("El ID del producto es obligatorio para ítems de tipo Repuesto.");
             }
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            var iniciarTransaccion = _context.Database.CurrentTransaction is null;
+            var transaction = iniciarTransaccion ? await _context.Database.BeginTransactionAsync() : null;
             try
             {
-                await _context.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT \"Id\" FROM \"Productos\" WHERE \"Id\" = {request.ProductoId.Value} FOR UPDATE");
+                if (_context.Database.IsRelational())
+                {
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT \"Id\" FROM \"Productos\" WHERE \"Id\" = {request.ProductoId.Value} FOR UPDATE");
+                }
 
                 producto = await _context.Productos
                     .FirstOrDefaultAsync(p => p.Id == request.ProductoId.Value && p.Activo);
@@ -1439,14 +1463,27 @@ public class OrdenServicioService : IOrdenServicioService
                 orden.FechaModificacion = DateTime.UtcNow;
 
                 await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
+                if (transaction is not null)
+                {
+                    await transaction.CommitAsync();
+                }
 
                 return ServiceResult<DetalleServicioResponse>.Success(MapToDetalleServicioResponse(detalle));
             }
             catch
             {
-                await transaction.RollbackAsync();
+                if (transaction is not null)
+                {
+                    await transaction.RollbackAsync();
+                }
                 throw;
+            }
+            finally
+            {
+                if (transaction is not null)
+                {
+                    await transaction.DisposeAsync();
+                }
             }
         }
         else if (tipoItem == TipoItemServicio.Servicio)
@@ -1633,9 +1670,10 @@ public class OrdenServicioService : IOrdenServicioService
             return ServiceResult<bool>.NotFound();
         }
 
-        if (soloTecnicoId.HasValue && orden.TecnicoAsignadoId != soloTecnicoId.Value)
+        if (soloTecnicoId.HasValue)
         {
-            return ServiceResult<bool>.Forbidden("No tiene autorización para eliminar detalles de órdenes asignadas a otro técnico.");
+            return ServiceResult<bool>.Forbidden(
+                "El rol Técnico no puede eliminar directamente ítems oficiales de la orden. Utilice Borradores y notas del técnico.");
         }
 
         if (orden.Estado == EstadoOrdenServicio.Entregada || orden.Estado == EstadoOrdenServicio.Cancelada)
@@ -1738,10 +1776,10 @@ public class OrdenServicioService : IOrdenServicioService
             return ServiceResult<DetalleServicioResponse>.NotFound("Orden de servicio no encontrada.");
         }
 
-        if (soloTecnicoId.HasValue && orden.TecnicoAsignadoId != soloTecnicoId.Value)
+        if (soloTecnicoId.HasValue)
         {
             return ServiceResult<DetalleServicioResponse>.Forbidden(
-                "No tiene autorización para modificar detalles de órdenes asignadas a otro técnico.");
+                "El rol Técnico no puede modificar directamente ítems oficiales de la orden. Utilice Borradores y notas del técnico.");
         }
 
         if (orden.Estado == EstadoOrdenServicio.Entregada || orden.Estado == EstadoOrdenServicio.Cancelada)
@@ -1975,6 +2013,7 @@ public class OrdenServicioService : IOrdenServicioService
         }
 
         RecalcularTotalesOrden(orden);
+        if (usuarioId.HasValue) orden.ModificadoPorId = usuarioId;
         orden.FechaModificacion = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
@@ -2333,6 +2372,7 @@ public class OrdenServicioService : IOrdenServicioService
 
         // --- Demás transiciones intermedias (Aprobada, EnProceso, Lista) ---
         orden.Estado            = request.NuevoEstado;
+        if (usuarioId.HasValue) orden.ModificadoPorId = usuarioId;
         orden.FechaModificacion = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
@@ -2350,7 +2390,7 @@ public class OrdenServicioService : IOrdenServicioService
                 Observaciones = request.Observaciones?.Trim()
             });
 
-        return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden));
+        return ServiceResult<OrdenServicioResponse>.Success(MapToResponse(orden, ocultarFinanciero: esTecnico));
     }
 
     /// <summary>
@@ -3284,7 +3324,7 @@ public class OrdenServicioService : IOrdenServicioService
         }
     }
 
-    private static DetalleServicioResponse MapToDetalleServicioResponse(DetalleServicio d)
+    private static DetalleServicioResponse MapToDetalleServicioResponse(DetalleServicio d, bool ocultarCostos = false)
     {
         return new DetalleServicioResponse(
             d.Id,
@@ -3300,7 +3340,7 @@ public class OrdenServicioService : IOrdenServicioService
             d.Servicio?.Nombre,
             d.TipoItem,
             d.TipoItem.ToString(),
-            d.CostoUnitarioHistorico,
+            ocultarCostos ? 0m : d.CostoUnitarioHistorico,
             d.TipoAfectacionIgv,
             d.TipoAfectacionIgv.ToString(),
             d.SubtotalGravado,
@@ -3326,9 +3366,11 @@ public class OrdenServicioService : IOrdenServicioService
         return "Km";
     }
 
-    private static OrdenServicioResponse MapToResponse(OrdenServicio orden)
+    private static OrdenServicioResponse MapToResponse(OrdenServicio orden, bool ocultarFinanciero = false)
     {
-        var primeraVenta = orden.Ventas?.FirstOrDefault(v => v.Activo && v.Estado != EstadoVenta.Anulada);
+        var primeraVenta = ocultarFinanciero
+            ? null
+            : orden.Ventas?.FirstOrDefault(v => v.Activo && v.Estado != EstadoVenta.Anulada);
         var comprobanteTexto = primeraVenta?.Comprobante != null
             ? $"{primeraVenta.Comprobante.Serie}-{primeraVenta.Comprobante.Numero}"
             : null;
@@ -3343,9 +3385,9 @@ public class OrdenServicioService : IOrdenServicioService
 
         var ventaConDescuento = primeraVenta is { MontoDescuento: > 0m } ? primeraVenta : null;
         var totalACobrar = ventaConDescuento?.Total ?? orden.Total;
-        var totalPagado = orden.Pagos?.Where(p => p.Activo).Sum(p => p.Monto) ?? 0m;
-        var saldo = Math.Max(0m, totalACobrar - totalPagado);
-        var estadoPago = EstadoPagoOrden(totalACobrar, orden.SubtotalGratuito, totalPagado, saldo);
+        var totalPagado = ocultarFinanciero ? 0m : (orden.Pagos?.Where(p => p.Activo).Sum(p => p.Monto) ?? 0m);
+        var saldo = ocultarFinanciero ? orden.Total : Math.Max(0m, totalACobrar - totalPagado);
+        var estadoPago = ocultarFinanciero ? "Pendiente" : EstadoPagoOrden(totalACobrar, orden.SubtotalGratuito, totalPagado, saldo);
 
         return new OrdenServicioResponse(
             orden.Id,
@@ -3409,12 +3451,12 @@ public class OrdenServicioService : IOrdenServicioService
             ventaConDescuento?.Total);
     }
 
-    private static OrdenServicioDetalleResponse MapToDetalleResponse(OrdenServicio orden)
+    private static OrdenServicioDetalleResponse MapToDetalleResponse(OrdenServicio orden, bool ocultarFinanciero = false)
     {
         var detalles = orden.Detalles
             .Where(d => d.Activo)
             .OrderBy(d => d.FechaCreacion)
-            .Select(MapToDetalleServicioResponse)
+            .Select(d => MapToDetalleServicioResponse(d, ocultarCostos: ocultarFinanciero))
             .ToList();
 
         var historial = orden.HistorialEstados?
@@ -3435,7 +3477,9 @@ public class OrdenServicioService : IOrdenServicioService
 
         var total = orden.Total > 0 ? orden.Total : detalles.Sum(d => d.Total);
 
-        var primeraVenta = orden.Ventas?.FirstOrDefault(v => v.Activo && v.Estado != EstadoVenta.Anulada);
+        var primeraVenta = ocultarFinanciero
+            ? null
+            : orden.Ventas?.FirstOrDefault(v => v.Activo && v.Estado != EstadoVenta.Anulada);
         var comprobanteTexto = primeraVenta?.Comprobante != null
             ? $"{primeraVenta.Comprobante.Serie}-{primeraVenta.Comprobante.Numero}"
             : null;
@@ -3453,29 +3497,31 @@ public class OrdenServicioService : IOrdenServicioService
 
         var ventaConDescuento = primeraVenta is { MontoDescuento: > 0m } ? primeraVenta : null;
         var totalACobrar = ventaConDescuento?.Total ?? total;
-        var totalPagado = orden.Pagos?.Where(p => p.Activo).Sum(p => p.Monto) ?? 0m;
-        var saldo = Math.Max(0m, totalACobrar - totalPagado);
-        var estadoPago = EstadoPagoOrden(totalACobrar, orden.SubtotalGratuito, totalPagado, saldo);
+        var totalPagado = ocultarFinanciero ? 0m : (orden.Pagos?.Where(p => p.Activo).Sum(p => p.Monto) ?? 0m);
+        var saldo = ocultarFinanciero ? total : Math.Max(0m, totalACobrar - totalPagado);
+        var estadoPago = ocultarFinanciero ? "Pendiente" : EstadoPagoOrden(totalACobrar, orden.SubtotalGratuito, totalPagado, saldo);
 
-        var pagos = orden.Pagos?
-            .Where(p => p.Activo)
-            .OrderBy(p => p.Fecha)
-            .Select(p => new PagoResponse(
-                p.Id,
-                p.Monto,
-                p.MetodoPagoId,
-                p.MetodoPago?.Nombre ?? string.Empty,
-                p.MetodoPago?.Codigo ?? string.Empty,
-                p.Fecha,
-                p.Referencia,
-                p.EsAnticipo,
-                p.VentaId,
-                p.OrdenServicioId,
-                p.UsuarioId,
-                p.Usuario?.NombreCompleto,
-                p.Observaciones,
-                p.Activo))
-            .ToList();
+        var pagos = ocultarFinanciero
+            ? new List<PagoResponse>()
+            : orden.Pagos?
+                .Where(p => p.Activo)
+                .OrderBy(p => p.Fecha)
+                .Select(p => new PagoResponse(
+                    p.Id,
+                    p.Monto,
+                    p.MetodoPagoId,
+                    p.MetodoPago?.Nombre ?? string.Empty,
+                    p.MetodoPago?.Codigo ?? string.Empty,
+                    p.Fecha,
+                    p.Referencia,
+                    p.EsAnticipo,
+                    p.VentaId,
+                    p.OrdenServicioId,
+                    p.UsuarioId,
+                    p.Usuario?.NombreCompleto,
+                    p.Observaciones,
+                    p.Activo))
+                .ToList();
 
         return new OrdenServicioDetalleResponse(
             orden.Id,
@@ -3676,8 +3722,9 @@ public class OrdenServicioService : IOrdenServicioService
                 d.ValorReferencial))
             .ToList();
 
-        var totalPagado = orden.Pagos.Where(p => p.Activo).Sum(p => p.Monto);
-        var saldo = Math.Max(0m, orden.Total - totalPagado);
+        var ocultarFinanciero = soloTecnicoId.HasValue;
+        var totalPagado = ocultarFinanciero ? 0m : orden.Pagos.Where(p => p.Activo).Sum(p => p.Monto);
+        var saldo = ocultarFinanciero ? orden.Total : Math.Max(0m, orden.Total - totalPagado);
 
         var financieroDto = new FormatoAtencionFinancieroDto(
             orden.SubtotalGravado,

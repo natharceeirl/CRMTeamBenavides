@@ -5,9 +5,9 @@ namespace CRMTeamBenavides.Api.Services;
 
 public interface IInventarioService
 {
-    Task<List<ProductoResponse>> GetAllProductosAsync(Guid? categoriaId, string? busqueda, bool? bajoStock, string? marca = null, TipoProducto? tipo = null);
+    Task<List<ProductoResponse>> GetAllProductosAsync(Guid? categoriaId, string? busqueda, bool? bajoStock, string? marca = null, TipoProducto? tipo = null, bool incluirCostos = true);
     Task<List<string>> ObtenerMarcasAsync();
-    Task<ServiceResult<ProductoResponse>> GetProductoByIdAsync(Guid id);
+    Task<ServiceResult<ProductoResponse>> GetProductoByIdAsync(Guid id, bool incluirCostos = true);
     Task<ServiceResult<ProductoResponse>> CreateProductoAsync(CreateProductoRequest request);
     Task<ServiceResult<ProductoResponse>> AltaRapidaProductoAsync(AltaRapidaProductoRequest request);
     Task<ServiceResult<ProductoResponse>> UpdateProductoAsync(Guid id, UpdateProductoRequest request);
@@ -18,6 +18,6 @@ public interface IInventarioService
     Task<ServiceResult<ProductoResponse>> RegistrarSalidaAsync(Guid productoId, RegistrarSalidaRequest request);
     Task<ServiceResult<ProductoResponse>> RegistrarAjusteAsync(Guid productoId, RegistrarAjusteRequest request, Guid? usuarioId = null);
 
-    Task<ServiceResult<List<MovimientoInventarioResponse>>> GetMovimientosByProductoAsync(Guid productoId);
-    Task<List<MovimientoInventarioResponse>> GetAllMovimientosAsync(Guid? productoId, TipoMovimientoInventario? tipo, DateTime? fechaDesde, DateTime? fechaHasta);
+    Task<ServiceResult<List<MovimientoInventarioResponse>>> GetMovimientosByProductoAsync(Guid productoId, bool incluirCostos = true);
+    Task<List<MovimientoInventarioResponse>> GetAllMovimientosAsync(Guid? productoId, TipoMovimientoInventario? tipo, DateTime? fechaDesde, DateTime? fechaHasta, bool incluirCostos = true);
 }

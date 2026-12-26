@@ -404,13 +404,19 @@ public class PagoService : IPagoService
         return ServiceResult<List<PagoResponse>>.Success(pagos);
     }
 
-    public async Task<ServiceResult<List<PagoResponse>>> GetPagosByOrdenServicioIdAsync(Guid ordenServicioId, Guid? soloClienteId = null)
+    public async Task<ServiceResult<List<PagoResponse>>> GetPagosByOrdenServicioIdAsync(
+        Guid ordenServicioId, Guid? soloClienteId = null, Guid? soloTecnicoId = null)
     {
         var orden = await _context.OrdenesServicio
             .Include(o => o.Vehiculo)
             .FirstOrDefaultAsync(o => o.Id == ordenServicioId && o.Activo);
 
         if (orden is null)
+        {
+            return ServiceResult<List<PagoResponse>>.NotFound();
+        }
+
+        if (soloTecnicoId.HasValue && orden.TecnicoAsignadoId != soloTecnicoId.Value)
         {
             return ServiceResult<List<PagoResponse>>.NotFound();
         }

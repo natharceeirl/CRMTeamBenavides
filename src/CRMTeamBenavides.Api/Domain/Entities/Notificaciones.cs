@@ -16,7 +16,11 @@ public enum TipoNotificacion
     CitaConfirmada,
     OrdenAsignada,
     /// <summary>Un comprobante electrónico rechazado, sin respuesta de SUNAT o fuera de plazo.</summary>
-    ComprobanteSunat
+    ComprobanteSunat,
+    /// <summary>Un técnico envió un borrador de trabajo para revisión de Gerencia/Admin.</summary>
+    BorradorTecnicoEnviado,
+    /// <summary>Gerencia/Admin observó, aprobó o rechazó un borrador del técnico.</summary>
+    BorradorTecnicoRevisado
 }
 
 public enum EstadoEnvioNotificacion

@@ -95,7 +95,7 @@ public class OperacionesGratuitasTests : IDisposable
     {
         var escenario = await OrdenEnDiagnosticoAsync();
 
-        var resultado = await AgregarMantenimientoGratuitoAsync(escenario, puedeModificarPrecios: false, escenario.TecnicoId);
+        var resultado = await AgregarMantenimientoGratuitoAsync(escenario, puedeModificarPrecios: false, escenario.OperativoId);
 
         Assert.True(resultado.IsSuccess, resultado.Error);
         Assert.Equal(0m, resultado.Data!.Total);
@@ -114,7 +114,7 @@ public class OperacionesGratuitasTests : IDisposable
     public async Task Si_Gerencia_rechaza_la_linea_gratuita_vuelve_a_cobrarse_a_su_precio()
     {
         var escenario = await OrdenEnDiagnosticoAsync();
-        await AgregarMantenimientoGratuitoAsync(escenario, puedeModificarPrecios: false, escenario.TecnicoId);
+        await AgregarMantenimientoGratuitoAsync(escenario, puedeModificarPrecios: false, escenario.OperativoId);
         var solicitud = await SolicitudDeAsync(escenario.OrdenId);
 
         var resultado = await _identity.ConAsync(sp => sp.GetRequiredService<AprobacionService>().ResolverSolicitudAsync(
@@ -134,7 +134,7 @@ public class OperacionesGratuitasTests : IDisposable
     public async Task Si_Gerencia_aprueba_la_linea_sigue_gratuita()
     {
         var escenario = await OrdenEnDiagnosticoAsync();
-        await AgregarMantenimientoGratuitoAsync(escenario, puedeModificarPrecios: false, escenario.TecnicoId);
+        await AgregarMantenimientoGratuitoAsync(escenario, puedeModificarPrecios: false, escenario.OperativoId);
         var solicitud = await SolicitudDeAsync(escenario.OrdenId);
 
         await _identity.ConAsync(sp => sp.GetRequiredService<AprobacionService>().ResolverSolicitudAsync(
@@ -169,14 +169,15 @@ public class OperacionesGratuitasTests : IDisposable
         var cobrada = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().AgregarDetalleAsync(
             escenario.OrdenId,
             new AgregarDetalleServicioRequest(ServicioId: escenario.ServicioId, TipoItem: TipoItemServicio.Servicio),
-            puedeModificarPrecios: false, escenario.TecnicoId, escenario.TecnicoId));
+            puedeModificarPrecios: false, soloTecnicoId: null, usuarioId: escenario.OperativoId));
+        Assert.True(cobrada.IsSuccess, cobrada.Error);
         Assert.Equal(EstadoAprobacionGerencia.NoAplica, (await LeerOrdenAsync(escenario.OrdenId)).EstadoAprobacionGerencia);
 
         var resultado = await _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().ActualizarDetalleAsync(
             escenario.OrdenId,
             cobrada.Data!.Id,
             new ActualizarDetalleServicioRequest(TipoAfectacionIgv: TipoAfectacionIgv.GravadoRetiro),
-            puedeModificarPrecios: false, escenario.TecnicoId, escenario.TecnicoId));
+            puedeModificarPrecios: false, soloTecnicoId: null, usuarioId: escenario.OperativoId));
 
         Assert.True(resultado.IsSuccess, resultado.Error);
         Assert.Equal(0m, resultado.Data!.Total);
@@ -184,13 +185,14 @@ public class OperacionesGratuitasTests : IDisposable
         Assert.Equal(AprobacionService.TipoLineaGratuita, (await SolicitudDeAsync(escenario.OrdenId)).Tipo);
     }
 
-    private sealed record Escenario(Guid TecnicoId, Guid GerenciaId, Guid OrdenId, Guid ServicioId);
+    private sealed record Escenario(Guid TecnicoId, Guid OperativoId, Guid GerenciaId, Guid OrdenId, Guid ServicioId);
 
-    /// <summary>Una orden en diagnóstico, del técnico, y el servicio «Mantenimiento general» de S/ 152,54 sin IGV.</summary>
+    /// <summary>Una orden en diagnóstico, con técnico asignado, personal operativo y el servicio «Mantenimiento general» de S/ 152,54 sin IGV.</summary>
     private async Task<Escenario> OrdenEnDiagnosticoAsync()
     {
         await _identity.SembrarRolesAsync();
         var tecnico = await _identity.CrearUsuarioAsync("tecnico@teambenavides.pe", RolesDefinidos.Tecnico);
+        var operativo = await _identity.CrearUsuarioAsync("recepcion@teambenavides.pe", RolesDefinidos.Recepcion);
         var gerencia = await _identity.CrearUsuarioAsync("gerencia@teambenavides.pe", RolesDefinidos.GerenciaAdmin);
 
         return await _identity.ConAsync(async sp =>
@@ -211,7 +213,7 @@ public class OperacionesGratuitasTests : IDisposable
             };
             contexto.AddRange(cliente, vehiculo, servicio, orden);
             await contexto.SaveChangesAsync();
-            return new Escenario(tecnico.Id, gerencia.Id, orden.Id, servicio.Id);
+            return new Escenario(tecnico.Id, operativo.Id, gerencia.Id, orden.Id, servicio.Id);
         });
     }
 
@@ -224,7 +226,7 @@ public class OperacionesGratuitasTests : IDisposable
                 TipoItem: TipoItemServicio.Servicio,
                 TipoAfectacionIgv: TipoAfectacionIgv.GravadoBonificaciones),
             puedeModificarPrecios,
-            puedeModificarPrecios ? null : escenario.TecnicoId,
+            soloTecnicoId: null,
             usuarioId));
 
     private Task<OrdenServicio> LeerOrdenAsync(Guid id) =>

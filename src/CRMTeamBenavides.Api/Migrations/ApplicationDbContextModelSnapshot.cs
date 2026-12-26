@@ -31,6 +31,81 @@ namespace CRMTeamBenavides.Api.Migrations
 
             modelBuilder.HasSequence("PedidoLimaNumeroSeq");
 
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.BorradorTrabajoOrden", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("CreadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaEnvioRevision")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaModificacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaRevision")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ModificadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("MotivoRevision")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("NumeroSecuencia")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ObservacionesTecnicas")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid>("OrdenServicioId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TecnicoAutorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Titulo")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("UsuarioEnvioId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("UsuarioRevisorId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UsuarioEnvioId");
+
+                    b.HasIndex("UsuarioRevisorId");
+
+                    b.HasIndex("Estado", "FechaEnvioRevision");
+
+                    b.HasIndex("OrdenServicioId", "Activo");
+
+                    b.HasIndex("OrdenServicioId", "NumeroSecuencia")
+                        .IsUnique();
+
+                    b.HasIndex("TecnicoAutorId", "Estado", "Activo");
+
+                    b.ToTable("BorradoresTrabajoOrden", (string)null);
+                });
+
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.CajaChica", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1696,6 +1771,63 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.ToTable("FotosOrdenServicio", (string)null);
                 });
 
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.HistorialBorradorTrabajoOrden", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Accion")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("BorradorTrabajoOrdenId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CreadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DetalleJson")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("EstadoAnterior")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("EstadoNuevo")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("Fecha")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaModificacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ModificadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Observaciones")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("UsuarioId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UsuarioId");
+
+                    b.HasIndex("BorradorTrabajoOrdenId", "Fecha");
+
+                    b.ToTable("HistorialBorradoresTrabajoOrden", (string)null);
+                });
+
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.HistorialEstadoCita", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1899,6 +2031,121 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.HasIndex("UsuarioId");
 
                     b.ToTable("HistorialTiposCambio");
+                });
+
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.ItemBorradorTrabajoOrden", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("AplicadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BorradorTrabajoOrdenId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Cantidad")
+                        .HasPrecision(12, 3)
+                        .HasColumnType("numeric(12,3)");
+
+                    b.Property<Guid?>("CreadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<Guid?>("DetalleServicioGeneradoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("EstadoAplicacion")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("FechaAplicacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaModificacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaPrecioRevisado")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ModificadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("MotivoRevisionPrecio")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("ObservacionRevisionPrecio")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Observaciones")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("PrecioActualReferencia")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<bool>("PrecioRevisado")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("PrecioRevisadoPorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("PrecioSugerido")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<Guid?>("ProductoId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("RequiereRevisionPrecio")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("ServicioId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("TipoConcepto")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("UnidadMedida")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AplicadoPorId");
+
+                    b.HasIndex("BorradorTrabajoOrdenId");
+
+                    b.HasIndex("DetalleServicioGeneradoId")
+                        .IsUnique()
+                        .HasFilter("\"DetalleServicioGeneradoId\" IS NOT NULL");
+
+                    b.HasIndex("PrecioRevisadoPorId");
+
+                    b.HasIndex("ProductoId");
+
+                    b.HasIndex("RequiereRevisionPrecio");
+
+                    b.HasIndex("ServicioId");
+
+                    b.ToTable("ItemsBorradorTrabajoOrden", (string)null);
                 });
 
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.MensajeWhatsApp", b =>
@@ -4039,6 +4286,39 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.BorradorTrabajoOrden", b =>
+                {
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.OrdenServicio", "OrdenServicio")
+                        .WithMany()
+                        .HasForeignKey("OrdenServicioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Usuario", "TecnicoAutor")
+                        .WithMany()
+                        .HasForeignKey("TecnicoAutorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Usuario", "UsuarioEnvio")
+                        .WithMany()
+                        .HasForeignKey("UsuarioEnvioId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Usuario", "UsuarioRevisor")
+                        .WithMany()
+                        .HasForeignKey("UsuarioRevisorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("OrdenServicio");
+
+                    b.Navigation("TecnicoAutor");
+
+                    b.Navigation("UsuarioEnvio");
+
+                    b.Navigation("UsuarioRevisor");
+                });
+
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.CajaChica", b =>
                 {
                     b.HasOne("CRMTeamBenavides.Domain.Entities.Usuario", "UsuarioApertura")
@@ -4327,6 +4607,24 @@ namespace CRMTeamBenavides.Api.Migrations
                     b.Navigation("Usuario");
                 });
 
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.HistorialBorradorTrabajoOrden", b =>
+                {
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.BorradorTrabajoOrden", "BorradorTrabajoOrden")
+                        .WithMany("Historial")
+                        .HasForeignKey("BorradorTrabajoOrdenId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Usuario", "Usuario")
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("BorradorTrabajoOrden");
+
+                    b.Navigation("Usuario");
+                });
+
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.HistorialEstadoCita", b =>
                 {
                     b.HasOne("CRMTeamBenavides.Domain.Entities.Cita", "Cita")
@@ -4389,6 +4687,52 @@ namespace CRMTeamBenavides.Api.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.ItemBorradorTrabajoOrden", b =>
+                {
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Usuario", "AplicadoPor")
+                        .WithMany()
+                        .HasForeignKey("AplicadoPorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.BorradorTrabajoOrden", "BorradorTrabajoOrden")
+                        .WithMany("Items")
+                        .HasForeignKey("BorradorTrabajoOrdenId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.DetalleServicio", "DetalleServicioGenerado")
+                        .WithMany()
+                        .HasForeignKey("DetalleServicioGeneradoId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Usuario", "PrecioRevisadoPor")
+                        .WithMany()
+                        .HasForeignKey("PrecioRevisadoPorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Producto", "Producto")
+                        .WithMany()
+                        .HasForeignKey("ProductoId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("CRMTeamBenavides.Domain.Entities.Servicio", "Servicio")
+                        .WithMany()
+                        .HasForeignKey("ServicioId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AplicadoPor");
+
+                    b.Navigation("BorradorTrabajoOrden");
+
+                    b.Navigation("DetalleServicioGenerado");
+
+                    b.Navigation("PrecioRevisadoPor");
+
+                    b.Navigation("Producto");
+
+                    b.Navigation("Servicio");
                 });
 
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.MensajeWhatsApp", b =>
@@ -4826,6 +5170,13 @@ namespace CRMTeamBenavides.Api.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.BorradorTrabajoOrden", b =>
+                {
+                    b.Navigation("Historial");
+
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("CRMTeamBenavides.Domain.Entities.CajaChica", b =>

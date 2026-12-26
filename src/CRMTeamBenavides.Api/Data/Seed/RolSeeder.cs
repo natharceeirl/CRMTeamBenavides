@@ -46,6 +46,10 @@ public static class RolSeeder
             [PermisosDefinidos.OrdenesAsignarTecnico] = "Asignar o reasignar técnicos a una orden",
             [PermisosDefinidos.OrdenesAprobarGerencia] = "Aprobación formal de gerencia en órdenes",
             [PermisosDefinidos.OrdenesAgregarItems] = "Agregar repuestos o servicios a una orden",
+            [PermisosDefinidos.OrdenesBorradoresCrear] = "Crear, editar y enviar borradores técnicos en órdenes asignadas",
+            [PermisosDefinidos.OrdenesBorradoresVerTodos] = "Consultar todos los borradores técnicos del taller",
+            [PermisosDefinidos.OrdenesBorradoresRevisar] = "Revisar, aprobar, observar o rechazar borradores técnicos",
+            [PermisosDefinidos.OrdenesBorradoresAplicar] = "Aplicar (pasar a limpio) conceptos aprobados de un borrador a la OS",
             [PermisosDefinidos.PreciosModificar] = "Fijar o modificar precios unitarios de servicios y repuestos",
             [PermisosDefinidos.InventarioVer] = "Consultar productos, repuestos y stock",
             [PermisosDefinidos.InventarioCrear] = "Registrar nuevos repuestos en catálogo",
@@ -203,13 +207,13 @@ public static class RolSeeder
                 PermisosDefinidos.WhatsAppVer, PermisosDefinidos.WhatsAppGestionar
             },
 
-            // Técnico: Sólo sus OS asignadas, diagnóstico, agregar repuestos/mano de obra, y transiciones operativas.
-            // NO modifica precios, NO aprueba finalmente, NO ve otras órdenes ni finanzas.
+            // Técnico: Sólo sus OS asignadas, diagnóstico, borradores técnicos y transiciones operativas.
+            // NO modifica ítems oficiales directamente, NO modifica precios, NO aprueba finalmente, NO ve otras órdenes ni finanzas.
             [RolTecnico] = new HashSet<string>
             {
                 PermisosDefinidos.OrdenesVerAsignadas,
                 PermisosDefinidos.OrdenesDiagnostico,
-                PermisosDefinidos.OrdenesAgregarItems,
+                PermisosDefinidos.OrdenesBorradoresCrear,
                 PermisosDefinidos.OrdenesCambiarEstado,
                 PermisosDefinidos.UnidadesVer,
                 PermisosDefinidos.InventarioVer,
@@ -284,6 +288,22 @@ public static class RolSeeder
         {
             context.RolPermisos.AddRange(nuevosRolPermisos);
             await context.SaveChangesAsync();
+        }
+
+        // Retirar del rol Técnico la edición directa de ítems oficiales en bases existentes
+        // (mantiene intacto este permiso en Gerencia/Admin y Recepción).
+        if (rolesEnBd.TryGetValue(RolTecnico, out var rolTecnico)
+            && permisosExistentes.TryGetValue(PermisosDefinidos.OrdenesAgregarItems, out var permisoAgregarItems))
+        {
+            var revocados = await context.RolPermisos
+                .Where(rp => rp.RolId == rolTecnico.Id && rp.PermisoId == permisoAgregarItems.Id)
+                .ToListAsync();
+
+            if (revocados.Count > 0)
+            {
+                context.RolPermisos.RemoveRange(revocados);
+                await context.SaveChangesAsync();
+            }
         }
     }
 }

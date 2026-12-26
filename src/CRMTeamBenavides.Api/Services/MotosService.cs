@@ -20,7 +20,7 @@ public class MotosService
     }
 
     public async Task<List<MotoResponse>> ListarAsync(
-        Guid? productoId, EstadoUnidadInventario? estado, string? busqueda, CancellationToken ct = default)
+        Guid? productoId, EstadoUnidadInventario? estado, string? busqueda, CancellationToken ct = default, bool incluirCostos = true)
     {
         var query = _context.UnidadesInventario.AsNoTracking().Where(u => u.Activo);
 
@@ -50,7 +50,7 @@ public class MotosService
                 u.Color,
                 u.Dua,
                 u.ItemDua,
-                u.CostoUnitario,
+                incluirCostos ? u.CostoUnitario : null,
                 u.Estado == EstadoUnidadInventario.EnStock ? "En stock" : "Vendida",
                 (int)u.Estado,
                 u.FechaCreacion,

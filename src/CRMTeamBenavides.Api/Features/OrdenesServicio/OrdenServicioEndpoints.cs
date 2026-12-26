@@ -13,6 +13,7 @@ namespace CRMTeamBenavides.Api.Features.OrdenesServicio;
 public static class OrdenServicioEndpoints
 {
     public const string PoliticaVerOrdenes = "PoliticaVerOrdenes";
+    public const string PoliticaVerPagosOrden = "PoliticaVerPagosOrden";
     public const string PoliticaAprobacionCliente = "PoliticaAprobacionCliente";
     public const string PoliticaModificarDetalles = "PoliticaModificarDetalles";
 
@@ -154,7 +155,7 @@ public static class OrdenServicioEndpoints
 
             if (string.Equals(formato, "html", StringComparison.OrdinalIgnoreCase))
             {
-                var html = FormatoAtencionHtmlBuilder.BuildHtml(result.Data!);
+                var html = FormatoAtencionHtmlBuilder.BuildHtml(result.Data!, incluirCobro: !soloTecnicoId.HasValue);
                 return Results.Content(html, "text/html", System.Text.Encoding.UTF8);
             }
 
@@ -186,7 +187,7 @@ public static class OrdenServicioEndpoints
                 };
             }
 
-            var html = FormatoAtencionHtmlBuilder.BuildHtml(result.Data!);
+            var html = FormatoAtencionHtmlBuilder.BuildHtml(result.Data!, incluirCobro: !soloTecnicoId.HasValue);
             return Results.Content(html, "text/html", System.Text.Encoding.UTF8);
         })
         .RequireAuthorization(PoliticaVerOrdenes)
@@ -287,12 +288,15 @@ public static class OrdenServicioEndpoints
             Guid id,
             RegistrarDiagnosticoRequest request,
             ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
             IOrdenServicioService service,
             ApplicationDbContext dbContext) =>
         {
             var (soloTecnicoId, _, _) = await ResolverAislamientoAsync(user, dbContext);
             var usuarioId = ObtenerUsuarioId(user);
-            var result = await service.RegistrarDiagnosticoAsync(id, request, soloTecnicoId, usuarioId);
+            var puedeAsignarTecnico = (await autorizacion.AuthorizeAsync(
+                user, PermisosDefinidos.OrdenesAsignarTecnico)).Succeeded;
+            var result = await service.RegistrarDiagnosticoAsync(id, request, soloTecnicoId, usuarioId, puedeAsignarTecnico);
             return result.Status switch
             {
                 ServiceResultStatus.Success => Results.Ok(result.Data),
@@ -309,12 +313,15 @@ public static class OrdenServicioEndpoints
             Guid id,
             RegistrarDiagnosticoRequest request,
             ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
             IOrdenServicioService service,
             ApplicationDbContext dbContext) =>
         {
             var (soloTecnicoId, _, _) = await ResolverAislamientoAsync(user, dbContext);
             var usuarioId = ObtenerUsuarioId(user);
-            var result = await service.RegistrarDiagnosticoAsync(id, request, soloTecnicoId, usuarioId);
+            var puedeAsignarTecnico = (await autorizacion.AuthorizeAsync(
+                user, PermisosDefinidos.OrdenesAsignarTecnico)).Succeeded;
+            var result = await service.RegistrarDiagnosticoAsync(id, request, soloTecnicoId, usuarioId, puedeAsignarTecnico);
             return result.Status switch
             {
                 ServiceResultStatus.Success => Results.Ok(result.Data),
@@ -593,13 +600,13 @@ public static class OrdenServicioEndpoints
             IPagoService pagoService,
             ApplicationDbContext dbContext) =>
         {
-            var (_, soloClienteId, debeDenegarAcceso) = await ResolverAislamientoAsync(user, dbContext);
+            var (soloTecnicoId, soloClienteId, debeDenegarAcceso) = await ResolverAislamientoAsync(user, dbContext);
             if (debeDenegarAcceso)
             {
                 return Results.NotFound();
             }
 
-            var result = await pagoService.GetPagosByOrdenServicioIdAsync(id, soloClienteId);
+            var result = await pagoService.GetPagosByOrdenServicioIdAsync(id, soloClienteId, soloTecnicoId);
             return result.Status switch
             {
                 ServiceResultStatus.Success => Results.Ok(result.Data),
@@ -607,7 +614,7 @@ public static class OrdenServicioEndpoints
                 _ => Results.Problem()
             };
         })
-        .RequireAuthorization(PoliticaVerOrdenes)
+        .RequireAuthorization(PoliticaVerPagosOrden)
         .WithName("GetPagosOrdenServicio");
     }
 

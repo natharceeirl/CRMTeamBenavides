@@ -31,7 +31,8 @@ public interface IOrdenServicioService
         Guid id,
         RegistrarDiagnosticoRequest request,
         Guid? soloTecnicoId = null,
-        Guid? usuarioId = null);
+        Guid? usuarioId = null,
+        bool puedeAsignarTecnico = false);
 
     Task<ServiceResult<OrdenServicioResponse>> ActualizarAsync(
         Guid id,

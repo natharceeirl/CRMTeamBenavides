@@ -16,7 +16,7 @@ public class InventarioService : IInventarioService
         _auditoriaService = auditoriaService;
     }
 
-    public async Task<List<ProductoResponse>> GetAllProductosAsync(Guid? categoriaId, string? busqueda, bool? bajoStock, string? marca = null, TipoProducto? tipo = null)
+    public async Task<List<ProductoResponse>> GetAllProductosAsync(Guid? categoriaId, string? busqueda, bool? bajoStock, string? marca = null, TipoProducto? tipo = null, bool incluirCostos = true)
     {
         var query = _context.Productos
             .Include(p => p.Categoria)
@@ -52,7 +52,7 @@ public class InventarioService : IInventarioService
         var parametros = await PrecioLista.ParametrosAsync(_context);
         return await query
             .OrderBy(p => p.Nombre)
-            .Select(p => MapToResponse(p, parametros))
+            .Select(p => MapToResponse(p, parametros, incluirCostos))
             .ToListAsync();
     }
 
@@ -66,7 +66,7 @@ public class InventarioService : IInventarioService
             .ToListAsync();
     }
 
-    public async Task<ServiceResult<ProductoResponse>> GetProductoByIdAsync(Guid id)
+    public async Task<ServiceResult<ProductoResponse>> GetProductoByIdAsync(Guid id, bool incluirCostos = true)
     {
         var producto = await _context.Productos
             .Include(p => p.Categoria)
@@ -74,7 +74,7 @@ public class InventarioService : IInventarioService
 
         return producto is null
             ? ServiceResult<ProductoResponse>.NotFound()
-            : ServiceResult<ProductoResponse>.Success(MapToResponse(producto, await PrecioLista.ParametrosAsync(_context)));
+            : ServiceResult<ProductoResponse>.Success(MapToResponse(producto, await PrecioLista.ParametrosAsync(_context), incluirCostos));
     }
 
     public async Task<ServiceResult<ProductoResponse>> CreateProductoAsync(CreateProductoRequest request)
@@ -639,7 +639,7 @@ public class InventarioService : IInventarioService
         }
     }
 
-    public async Task<ServiceResult<List<MovimientoInventarioResponse>>> GetMovimientosByProductoAsync(Guid productoId)
+    public async Task<ServiceResult<List<MovimientoInventarioResponse>>> GetMovimientosByProductoAsync(Guid productoId, bool incluirCostos = true)
     {
         var productoExiste = await _context.Productos.AnyAsync(p => p.Id == productoId);
         if (!productoExiste)
@@ -663,7 +663,7 @@ public class InventarioService : IInventarioService
                 m.OrdenServicioId,
                 m.VentaId,
                 m.FechaCreacion,
-                m.CostoUnitario))
+                incluirCostos ? m.CostoUnitario : null))
             .ToListAsync();
 
         return ServiceResult<List<MovimientoInventarioResponse>>.Success(movimientos);
@@ -673,7 +673,8 @@ public class InventarioService : IInventarioService
         Guid? productoId,
         TipoMovimientoInventario? tipo,
         DateTime? fechaDesde,
-        DateTime? fechaHasta)
+        DateTime? fechaHasta,
+        bool incluirCostos = true)
     {
         var query = _context.MovimientosInventario
             .Include(m => m.Producto)
@@ -715,7 +716,7 @@ public class InventarioService : IInventarioService
                 m.OrdenServicioId,
                 m.VentaId,
                 m.FechaCreacion,
-                m.CostoUnitario))
+                incluirCostos ? m.CostoUnitario : null))
             .ToListAsync();
     }
 
@@ -737,7 +738,7 @@ public class InventarioService : IInventarioService
         return incluyeIgv ? PrecioLista.QuitarIgv(enSoles, parametros.PorcentajeIgv) : enSoles;
     }
 
-    private static ProductoResponse MapToResponse(Producto p, ParametrosPrecio parametros)
+    private static ProductoResponse MapToResponse(Producto p, ParametrosPrecio parametros, bool incluirCostos = true)
     {
         int minimoEfectivo = p.ObtenerStockMinimoEfectivo();
         return new ProductoResponse(
@@ -754,7 +755,7 @@ public class InventarioService : IInventarioService
             p.Categoria?.Nombre ?? string.Empty,
             p.Activo,
             p.FechaCreacion,
-            p.Costo,
+            incluirCostos ? p.Costo : null,
             minimoEfectivo,
             p.Marca,
             p.FotoUrl,

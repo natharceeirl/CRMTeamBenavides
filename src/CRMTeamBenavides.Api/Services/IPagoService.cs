@@ -9,6 +9,6 @@ public interface IPagoService
     Task<ServiceResult<PagoResponse>> RegistrarPagoOrdenServicioAsync(Guid ordenServicioId, RegistrarPagoRequest request, Guid? usuarioId);
     Task<ServiceResult<PagoResponse>> RegistrarPagoPedidoLimaAsync(Guid pedidoLimaId, RegistrarPagoRequest request, Guid? usuarioId);
     Task<ServiceResult<List<PagoResponse>>> GetPagosByVentaIdAsync(Guid ventaId, Guid? soloClienteId = null);
-    Task<ServiceResult<List<PagoResponse>>> GetPagosByOrdenServicioIdAsync(Guid ordenServicioId, Guid? soloClienteId = null);
+    Task<ServiceResult<List<PagoResponse>>> GetPagosByOrdenServicioIdAsync(Guid ordenServicioId, Guid? soloClienteId = null, Guid? soloTecnicoId = null);
     Task<ServiceResult<List<PagoResponse>>> GetPagosByPedidoLimaIdAsync(Guid pedidoLimaId, Guid? soloClienteId = null);
 }

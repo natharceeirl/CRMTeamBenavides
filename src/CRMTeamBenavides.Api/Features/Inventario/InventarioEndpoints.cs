@@ -2,11 +2,14 @@ using System.Security.Claims;
 using CRMTeamBenavides.Api.Configuration.Autorizacion;
 using CRMTeamBenavides.Api.Services;
 using CRMTeamBenavides.Domain.Entities;
+using Microsoft.AspNetCore.Authorization;
 
 namespace CRMTeamBenavides.Api.Features.Inventario;
 
 public static class InventarioEndpoints
 {
+    public const string PoliticaVerCostos = "PoliticaVerCostos";
+
     public static void MapInventarioEndpoints(this IEndpointRouteBuilder app)
     {
         // --- Endpoints de Productos y operaciones sobre productos ---
@@ -18,9 +21,12 @@ public static class InventarioEndpoints
             bool? bajoStock,
             string? marca,
             TipoProducto? tipo,
+            ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
             IInventarioService service) =>
         {
-            var productos = await service.GetAllProductosAsync(categoriaId, busqueda, bajoStock, marca, tipo);
+            var incluirCostos = (await autorizacion.AuthorizeAsync(user, PoliticaVerCostos)).Succeeded;
+            var productos = await service.GetAllProductosAsync(categoriaId, busqueda, bajoStock, marca, tipo, incluirCostos);
             return Results.Ok(productos);
         })
         .RequireAuthorization(PermisosDefinidos.InventarioVer)
@@ -50,9 +56,14 @@ public static class InventarioEndpoints
         .RequireAuthorization(PermisosDefinidos.InventarioEditar)
         .WithName("ActualizarFotoProducto");
 
-        groupProductos.MapGet("/{id:guid}", async (Guid id, IInventarioService service) =>
+        groupProductos.MapGet("/{id:guid}", async (
+            Guid id,
+            ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
+            IInventarioService service) =>
         {
-            var result = await service.GetProductoByIdAsync(id);
+            var incluirCostos = (await autorizacion.AuthorizeAsync(user, PoliticaVerCostos)).Succeeded;
+            var result = await service.GetProductoByIdAsync(id, incluirCostos);
             return result.Status switch
             {
                 ServiceResultStatus.Success => Results.Ok(result.Data),
@@ -164,9 +175,14 @@ public static class InventarioEndpoints
         .RequireAuthorization(PermisosDefinidos.InventarioAjustar)
         .WithName("RegistrarAjusteInventario");
 
-        groupProductos.MapGet("/{id:guid}/movimientos", async (Guid id, IInventarioService service) =>
+        groupProductos.MapGet("/{id:guid}/movimientos", async (
+            Guid id,
+            ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
+            IInventarioService service) =>
         {
-            var result = await service.GetMovimientosByProductoAsync(id);
+            var incluirCostos = (await autorizacion.AuthorizeAsync(user, PoliticaVerCostos)).Succeeded;
+            var result = await service.GetMovimientosByProductoAsync(id, incluirCostos);
             return result.Status switch
             {
                 ServiceResultStatus.Success => Results.Ok(result.Data),
@@ -185,9 +201,12 @@ public static class InventarioEndpoints
             TipoMovimientoInventario? tipo,
             DateTime? fechaDesde,
             DateTime? fechaHasta,
+            ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
             IInventarioService service) =>
         {
-            var movimientos = await service.GetAllMovimientosAsync(productoId, tipo, fechaDesde, fechaHasta);
+            var incluirCostos = (await autorizacion.AuthorizeAsync(user, PoliticaVerCostos)).Succeeded;
+            var movimientos = await service.GetAllMovimientosAsync(productoId, tipo, fechaDesde, fechaHasta, incluirCostos);
             return Results.Ok(movimientos);
         })
         .RequireAuthorization(PermisosDefinidos.InventarioVer)
@@ -198,9 +217,12 @@ public static class InventarioEndpoints
             string? busqueda,
             bool? bajoStock,
             string? marca,
+            ClaimsPrincipal user,
+            IAuthorizationService autorizacion,
             IInventarioService service) =>
         {
-            var productos = await service.GetAllProductosAsync(categoriaId, busqueda, bajoStock, marca);
+            var incluirCostos = (await autorizacion.AuthorizeAsync(user, PoliticaVerCostos)).Succeeded;
+            var productos = await service.GetAllProductosAsync(categoriaId, busqueda, bajoStock, marca, incluirCostos: incluirCostos);
             return Results.Ok(productos);
         })
         .RequireAuthorization(PermisosDefinidos.InventarioVer)

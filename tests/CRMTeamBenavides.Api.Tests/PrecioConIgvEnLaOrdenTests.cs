@@ -138,13 +138,14 @@ public class PrecioConIgvEnLaOrdenTests : IDisposable
         Assert.False(servicios.Item3.PrecioIncluyeIgv);
     }
 
-    private sealed record Escenario(Guid TecnicoId, Guid GerenciaId, Guid OrdenId, Guid ServicioId);
+    private sealed record Escenario(Guid TecnicoId, Guid OperativoId, Guid GerenciaId, Guid OrdenId, Guid ServicioId);
 
-    /// <summary>Una orden en diagnóstico, del técnico, y «Mantenimiento general» a S/ 180 con IGV.</summary>
+    /// <summary>Una orden en diagnóstico, con técnico asignado, personal operativo y «Mantenimiento general» a S/ 180 con IGV.</summary>
     private async Task<Escenario> OrdenEnDiagnosticoAsync()
     {
         await _identity.SembrarRolesAsync();
         var tecnico = await _identity.CrearUsuarioAsync("tecnico@teambenavides.pe", RolesDefinidos.Tecnico);
+        var operativo = await _identity.CrearUsuarioAsync("recepcion@teambenavides.pe", RolesDefinidos.Recepcion);
         var gerencia = await _identity.CrearUsuarioAsync("gerencia@teambenavides.pe", RolesDefinidos.GerenciaAdmin);
 
         return await _identity.ConAsync(async sp =>
@@ -165,7 +166,7 @@ public class PrecioConIgvEnLaOrdenTests : IDisposable
             contexto.AddRange(cliente, vehiculo, servicio, orden);
             contexto.ConfiguracionesEmpresa.Add(new ConfiguracionEmpresa { PorcentajeIgv = 18m });
             await contexto.SaveChangesAsync();
-            return new Escenario(tecnico.Id, gerencia.Id, orden.Id, servicio.Id);
+            return new Escenario(tecnico.Id, operativo.Id, gerencia.Id, orden.Id, servicio.Id);
         });
     }
 
@@ -177,12 +178,12 @@ public class PrecioConIgvEnLaOrdenTests : IDisposable
                 TipoItem: TipoItemServicio.ManoDeObra, PrecioIncluyeIgv: incluyeIgv),
             puedeModificarPrecios: true, null, escenario.GerenciaId));
 
-    /// <summary>Lo agrega el técnico: un precio distinto al de lista espera a Gerencia.</summary>
+    /// <summary>Lo agrega personal autorizado a añadir ítems pero sin permiso de modificar precios: un precio distinto al de lista espera a Gerencia.</summary>
     private Task<ServiceResult<DetalleServicioResponse>> AgregarServicioAsync(Escenario escenario, decimal? precio) =>
         _identity.ConAsync(sp => sp.GetRequiredService<OrdenServicioService>().AgregarDetalleAsync(
             escenario.OrdenId,
             new AgregarDetalleServicioRequest(ServicioId: escenario.ServicioId, TipoItem: TipoItemServicio.Servicio, PrecioUnitario: precio),
-            puedeModificarPrecios: false, escenario.TecnicoId, escenario.TecnicoId));
+            puedeModificarPrecios: false, soloTecnicoId: null, usuarioId: escenario.OperativoId));
 
     private Task<OrdenServicio> LeerOrdenAsync(Guid id) =>
         _identity.ConAsync(sp => sp.GetRequiredService<ApplicationDbContext>().OrdenesServicio

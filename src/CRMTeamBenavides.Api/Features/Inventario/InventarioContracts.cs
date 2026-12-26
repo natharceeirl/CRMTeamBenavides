@@ -67,7 +67,7 @@ public record ProductoResponse(
     string CategoriaNombre,
     bool Activo,
     DateTime FechaCreacion,
-    decimal Costo = 0m,
+    decimal? Costo = null,
     int StockMinimoEfectivo = 4,
     string? Marca = null,
     string? FotoUrl = null,

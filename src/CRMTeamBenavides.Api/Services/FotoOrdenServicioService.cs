@@ -12,15 +12,18 @@ public class FotoOrdenServicioService : IFotoOrdenServicioService
     private readonly ApplicationDbContext _dbContext;
     private readonly IAlmacenamientoArchivoService _almacenamientoService;
     private readonly ILogger<FotoOrdenServicioService> _logger;
+    private readonly IAuditoriaService? _auditoriaService;
 
     public FotoOrdenServicioService(
         ApplicationDbContext dbContext,
         IAlmacenamientoArchivoService almacenamientoService,
-        ILogger<FotoOrdenServicioService> logger)
+        ILogger<FotoOrdenServicioService> logger,
+        IAuditoriaService? auditoriaService = null)
     {
         _dbContext = dbContext;
         _almacenamientoService = almacenamientoService;
         _logger = logger;
+        _auditoriaService = auditoriaService;
     }
 
     public async Task<ServiceResult<FotoOrdenServicioResponse>> SubirFotoAsync(
@@ -63,6 +66,11 @@ public class FotoOrdenServicioService : IFotoOrdenServicioService
             return ServiceResult<FotoOrdenServicioResponse>.Invalid("No se pueden registrar fotografías en una orden de servicio cancelada.");
         }
 
+        if (orden.Estado == EstadoOrdenServicio.Entregada && isolation.EsTecnico && !isolation.EsStaff)
+        {
+            return ServiceResult<FotoOrdenServicioResponse>.Invalid("El técnico no puede registrar fotografías en una orden de servicio ya entregada.");
+        }
+
         try
         {
             var subcarpeta = $"os_{ordenServicioId:N}";
@@ -83,6 +91,7 @@ public class FotoOrdenServicioService : IFotoOrdenServicioService
                 TamanioBytes = tamanioBytes,
                 Etapa = etapa,
                 UsuarioId = usuarioId,
+                CreadoPorId = usuarioId,
                 Observacion = string.IsNullOrWhiteSpace(observacion) ? null : observacion.Trim(),
                 FechaCreacion = DateTime.UtcNow,
                 Activo = true
@@ -299,6 +308,11 @@ public class FotoOrdenServicioService : IFotoOrdenServicioService
             }
         }
 
+        if (orden.Estado == EstadoOrdenServicio.Cancelada || orden.Estado == EstadoOrdenServicio.Entregada)
+        {
+            return ServiceResult<bool>.Invalid($"No se pueden eliminar fotografías de una orden de servicio en estado '{orden.Estado}'.");
+        }
+
         var foto = await _dbContext.FotosOrdenServicio
             .FirstOrDefaultAsync(f => f.Id == fotoId && f.OrdenServicioId == ordenServicioId && f.Activo, ct);
 
@@ -307,9 +321,41 @@ public class FotoOrdenServicioService : IFotoOrdenServicioService
             return ServiceResult<bool>.NotFound("Fotografía no encontrada.");
         }
 
+        // El técnico solo puede eliminar fotografías que él mismo registró.
+        if (isolation.EsTecnico && !isolation.EsStaff && foto.UsuarioId != usuarioId)
+        {
+            return ServiceResult<bool>.Forbidden("Solo puede eliminar fotografías que usted haya registrado.");
+        }
+
+        // Ningún rol distinto de Gerencia/Admin puede eliminar fotografías registradas por Gerencia/Admin.
+        if (!isolation.EsGerencia && foto.UsuarioId != Guid.Empty && foto.UsuarioId != usuarioId)
+        {
+            var autorEsGerencia = await _dbContext.UsuarioRoles
+                .Where(ur => ur.UsuarioId == foto.UsuarioId && ur.Rol.Activo)
+                .AnyAsync(ur => ur.Rol.Nombre == RolesDefinidos.GerenciaAdmin, ct);
+
+            if (autorEsGerencia)
+            {
+                return ServiceResult<bool>.Forbidden("Solo Gerencia/Admin puede eliminar fotografías registradas por Gerencia.");
+            }
+        }
+
         foto.Activo = false;
         foto.ModificadoPorId = usuarioId;
         foto.FechaModificacion = DateTime.UtcNow;
+
+        _auditoriaService?.EncolarEventoEnTransaccion(
+            usuarioId,
+            "EliminarFoto",
+            "OrdenServicio",
+            orden.Id.ToString(),
+            new
+            {
+                FotoId = foto.Id,
+                foto.NombreArchivoOriginal,
+                Etapa = foto.Etapa.ToString(),
+                AutorFotoId = foto.UsuarioId
+            });
 
         await _dbContext.SaveChangesAsync(ct);
 

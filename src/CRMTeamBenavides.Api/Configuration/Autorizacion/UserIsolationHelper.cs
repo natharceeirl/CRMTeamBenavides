@@ -11,7 +11,8 @@ public record UserIsolationContext(
     bool EsTecnico,
     bool EsCliente,
     Guid? ClienteId,
-    bool EsClienteHuerfano)
+    bool EsClienteHuerfano,
+    bool EsGerencia = false)
 {
     /// <summary>
     /// Devuelve el ClienteId efectivo para aislamiento de consultas.
@@ -73,7 +74,8 @@ public static class UserIsolationHelper
                 EsTecnico: esTecnico,
                 EsCliente: false,
                 ClienteId: null,
-                EsClienteHuerfano: false);
+                EsClienteHuerfano: false,
+                EsGerencia: esGerencia);
         }
 
         var esRolCliente = user.IsInRole(RolesDefinidos.Cliente);

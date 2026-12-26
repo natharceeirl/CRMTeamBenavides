@@ -25,6 +25,9 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
     public DbSet<HistorialEstadoOrden> HistorialEstadosOrden => Set<HistorialEstadoOrden>();
     public DbSet<Servicio> Servicios => Set<Servicio>();
     public DbSet<FotoOrdenServicio> FotosOrdenServicio => Set<FotoOrdenServicio>();
+    public DbSet<BorradorTrabajoOrden> BorradoresTrabajoOrden => Set<BorradorTrabajoOrden>();
+    public DbSet<ItemBorradorTrabajoOrden> ItemsBorradorTrabajoOrden => Set<ItemBorradorTrabajoOrden>();
+    public DbSet<HistorialBorradorTrabajoOrden> HistorialBorradoresTrabajoOrden => Set<HistorialBorradorTrabajoOrden>();
 
     // Agenda / Citas
     public DbSet<Cita> Citas => Set<Cita>();
@@ -384,6 +387,111 @@ public class ApplicationDbContext : IdentityUserContext<Usuario, Guid>
                 .WithMany()
                 .HasForeignKey(d => d.ServicioId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Borradores y notas técnicas de OS (desacoplados de detalles comerciales e inventario)
+        modelBuilder.Entity<BorradorTrabajoOrden>(entity =>
+        {
+            entity.ToTable("BorradoresTrabajoOrden");
+
+            entity.Property(b => b.Titulo).HasMaxLength(200);
+            entity.Property(b => b.ObservacionesTecnicas).HasMaxLength(2000);
+            entity.Property(b => b.MotivoRevision).HasMaxLength(1000);
+
+            entity.HasOne(b => b.OrdenServicio)
+                .WithMany()
+                .HasForeignKey(b => b.OrdenServicioId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(b => b.TecnicoAutor)
+                .WithMany()
+                .HasForeignKey(b => b.TecnicoAutorId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(b => b.UsuarioEnvio)
+                .WithMany()
+                .HasForeignKey(b => b.UsuarioEnvioId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(b => b.UsuarioRevisor)
+                .WithMany()
+                .HasForeignKey(b => b.UsuarioRevisorId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(b => new { b.OrdenServicioId, b.NumeroSecuencia }).IsUnique();
+            entity.HasIndex(b => new { b.OrdenServicioId, b.Activo });
+            entity.HasIndex(b => new { b.TecnicoAutorId, b.Estado, b.Activo });
+            entity.HasIndex(b => new { b.Estado, b.FechaEnvioRevision });
+        });
+
+        modelBuilder.Entity<ItemBorradorTrabajoOrden>(entity =>
+        {
+            entity.ToTable("ItemsBorradorTrabajoOrden");
+
+            entity.Property(i => i.Descripcion).IsRequired().HasMaxLength(300);
+            entity.Property(i => i.Cantidad).HasPrecision(12, 3);
+            entity.Property(i => i.UnidadMedida).IsRequired().HasMaxLength(30);
+            entity.Property(i => i.Observaciones).HasMaxLength(500);
+            entity.Property(i => i.PrecioActualReferencia).HasPrecision(12, 2);
+            entity.Property(i => i.PrecioSugerido).HasPrecision(12, 2);
+            entity.Property(i => i.MotivoRevisionPrecio).HasMaxLength(500);
+            entity.Property(i => i.ObservacionRevisionPrecio).HasMaxLength(500);
+
+            entity.HasOne(i => i.BorradorTrabajoOrden)
+                .WithMany(b => b.Items)
+                .HasForeignKey(i => i.BorradorTrabajoOrdenId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(i => i.Producto)
+                .WithMany()
+                .HasForeignKey(i => i.ProductoId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(i => i.Servicio)
+                .WithMany()
+                .HasForeignKey(i => i.ServicioId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(i => i.PrecioRevisadoPor)
+                .WithMany()
+                .HasForeignKey(i => i.PrecioRevisadoPorId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(i => i.DetalleServicioGenerado)
+                .WithMany()
+                .HasForeignKey(i => i.DetalleServicioGeneradoId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(i => i.AplicadoPor)
+                .WithMany()
+                .HasForeignKey(i => i.AplicadoPorId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(i => i.BorradorTrabajoOrdenId);
+            entity.HasIndex(i => i.RequiereRevisionPrecio);
+            entity.HasIndex(i => i.DetalleServicioGeneradoId)
+                .IsUnique()
+                .HasFilter("\"DetalleServicioGeneradoId\" IS NOT NULL");
+        });
+
+        modelBuilder.Entity<HistorialBorradorTrabajoOrden>(entity =>
+        {
+            entity.ToTable("HistorialBorradoresTrabajoOrden");
+
+            entity.Property(h => h.Accion).IsRequired().HasMaxLength(60);
+            entity.Property(h => h.Observaciones).HasMaxLength(1000);
+
+            entity.HasOne(h => h.BorradorTrabajoOrden)
+                .WithMany(b => b.Historial)
+                .HasForeignKey(h => h.BorradorTrabajoOrdenId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(h => h.Usuario)
+                .WithMany()
+                .HasForeignKey(h => h.UsuarioId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(h => new { h.BorradorTrabajoOrdenId, h.Fecha });
         });
 
         modelBuilder.Entity<MetodoPago>(entity =>
